@@ -105,6 +105,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const [guardandoCategoria, setGuardandoCategoria] = useState(false);
   const [historialTramos, setHistorialTramos] = useState<SueldosBasicoHistorial[]>([]);
   const [choferes, setChoferes] = useState<Chofer[]>([]);
+  const [buscarAdmin, setBuscarAdmin] = useState('');
+  const [buscarChofer, setBuscarChofer] = useState('');
 
   useEffect(() => { if (!empresa && empresas[0]) setEmpresa(empresas[0].id); }, [empresas, empresa]);
   useEffect(() => { if (!horario && horarios[0]) setHorario(horarios[0].id); }, [horarios, horario]);
@@ -121,6 +123,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const legajosDeChofer = new Set(choferes.map((c) => c.legajo).filter(Boolean));
   const administrativos = legajos.filter((l) => !legajosDeChofer.has(l.id));
   const choferesConLegajo = legajos.filter((l) => legajosDeChofer.has(l.id));
+  const administrativosFiltrados = administrativos.filter((l) => l.nombre.toLowerCase().includes(buscarAdmin.trim().toLowerCase()));
+  const choferesFiltrados = choferesConLegajo.filter((l) => l.nombre.toLowerCase().includes(buscarChofer.trim().toLowerCase()));
 
   async function agregar() {
     if (!nroTarjeta.trim() || !nombre.trim()) { toast('Completá al menos N° Tarjeta y Nombre.', 'warn'); return; }
@@ -392,6 +396,10 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                     </select>
                   </div>
                 )}
+                <div className="field">
+                  <label>Fecha de alta</label>
+                  <input type="date" value={l.fecha_alta || ''} onChange={(e) => editar(l.id, 'fecha_alta', e.target.value)} />
+                </div>
               </div>
 
               <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '16px 0 6px' }}>
@@ -436,11 +444,21 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
         );
       })()}
 
-      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados administrativos ({administrativos.length})</h3>
-      {tablaEmpleados(administrativos, true)}
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 8px' }}>
+        <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: 0 }}>
+          Empleados administrativos ({administrativosFiltrados.length}{buscarAdmin.trim() ? ` de ${administrativos.length}` : ''})
+        </h3>
+        <input type="text" placeholder="Buscar por nombre…" value={buscarAdmin} onChange={(e) => setBuscarAdmin(e.target.value)} style={{ width: 220 }} />
+      </div>
+      {tablaEmpleados(administrativosFiltrados, true)}
 
-      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados choferes ({choferesConLegajo.length})</h3>
-      {tablaEmpleados(choferesConLegajo, false)}
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 8px' }}>
+        <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: 0 }}>
+          Empleados choferes ({choferesFiltrados.length}{buscarChofer.trim() ? ` de ${choferesConLegajo.length}` : ''})
+        </h3>
+        <input type="text" placeholder="Buscar por nombre…" value={buscarChofer} onChange={(e) => setBuscarChofer(e.target.value)} style={{ width: 220 }} />
+      </div>
+      {tablaEmpleados(choferesFiltrados, false)}
     </>
   );
 
@@ -459,9 +477,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 {conHorario && (
                   <td>{(() => { const h = horarios.find((x) => x.id === l.horario); return h ? resumenHorario(h) : 'Sin horario'; })()}</td>
                 )}
-                <td>
-                  <input type="date" value={l.fecha_alta || ''} onChange={(e) => editar(l.id, 'fecha_alta', e.target.value)} />
-                </td>
+                <td>{l.fecha_alta ? fechaSola(l.fecha_alta) : '—'}</td>
                 <td>{categorias.find((c) => c.id === l.categoria)?.nombre || 'Sin categoría'}</td>
                 <td className="num">{l.basico != null ? l.basico.toLocaleString('es-AR') : '—'}</td>
                 <td>
