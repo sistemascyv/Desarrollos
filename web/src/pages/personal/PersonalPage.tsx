@@ -89,7 +89,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const toast = useToast();
   const confirm = useConfirm();
   const [nroLegajo, setNroLegajo] = useState('');
-  const [nroTarjeta, setNroTarjeta] = useState('');
   const [nombre, setNombre] = useState('');
   const [empresa, setEmpresa] = useState(empresas[0]?.id || '');
   const [horario, setHorario] = useState(horarios[0]?.id || '');
@@ -128,13 +127,17 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const choferesFiltrados = choferesConLegajo.filter((l) => l.nombre.toLowerCase().includes(buscarChofer.trim().toLowerCase()));
 
   async function agregar() {
-    if (!nroTarjeta.trim() || !nombre.trim()) { toast('Completá al menos N° Tarjeta y Nombre.', 'warn'); return; }
+    if (!nroLegajo.trim() || !nombre.trim()) { toast('Completá al menos N° Legajo y Nombre.', 'warn'); return; }
     try {
+      // nro_tarjeta es un campo aparte en la base (lo usa el motor de
+      // Fichadas para matchear marcas del reloj), pero en la práctica
+      // siempre coincide con el N° de Legajo acá -- se completa solo, sin
+      // pedirlo aparte (mismo criterio ya usado para choferes).
       await pb.collection('fichadas_legajos').create({
-        nro_legajo: nroLegajo.trim(), nro_tarjeta: nroTarjeta.trim(), nombre: nombre.trim().toUpperCase(),
+        nro_legajo: nroLegajo.trim(), nro_tarjeta: nroLegajo.trim(), nombre: nombre.trim().toUpperCase(),
         empresa: empresa || null, horario: horario || null, estado: true, fecha_alta: fechaAlta || null,
       });
-      setNroLegajo(''); setNroTarjeta(''); setNombre(''); setFechaAlta('');
+      setNroLegajo(''); setNombre(''); setFechaAlta('');
       setAgregandoEmpleado(false);
       onChanged();
       toast('Empleado agregado.', 'ok');
@@ -340,7 +343,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
             <h3 style={{ margin: '0 0 10px' }}>Agregar empleado nuevo</h3>
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <div className="field"><label>N° Legajo</label><input value={nroLegajo} onChange={(e) => setNroLegajo(e.target.value)} /></div>
-              <div className="field"><label>N° Tarjeta</label><input value={nroTarjeta} onChange={(e) => setNroTarjeta(e.target.value)} placeholder="Suele ser igual al legajo" /></div>
               <div className="field" style={{ flex: 1, minWidth: 180 }}><label>Nombre</label><input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="APELLIDO NOMBRE" /></div>
               <div className="field"><label>Área</label><select value={empresa} onChange={(e) => setEmpresa(e.target.value)}>{empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select></div>
               <div className="field"><label>Horario</label><select value={horario} onChange={(e) => setHorario(e.target.value)}>{horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}</select></div>
@@ -479,12 +481,11 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     return (
       <div className="table-wrap" style={{ maxHeight: '50vh' }}>
         <table>
-          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th>{conHorario && <th>Horario</th>}<th>Fecha alta</th><th>Categoría</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Legajo</th><th>Nombre</th><th>Área</th>{conHorario && <th>Horario</th>}<th>Fecha alta</th><th>Categoría</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             {lista.map((l) => (
               <tr key={l.id} className={!l.estado ? 'inactivo' : ''}>
                 <td>{l.nro_legajo}</td>
-                <td>{l.nro_tarjeta}</td>
                 <td className="admin-name">{l.nombre}</td>
                 <td>{empresas.find((a) => a.id === l.empresa)?.nombre || 'Sin área'}</td>
                 {conHorario && (
@@ -507,7 +508,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 </td>
               </tr>
             ))}
-            {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 8 : 7}>Sin registros.</td></tr>}
+            {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 7 : 6}>Sin registros.</td></tr>}
           </tbody>
         </table>
       </div>
