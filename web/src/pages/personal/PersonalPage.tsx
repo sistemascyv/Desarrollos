@@ -104,6 +104,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const [vigenciaDesde, setVigenciaDesde] = useState('');
   const [guardandoCategoria, setGuardandoCategoria] = useState(false);
   const [historialTramos, setHistorialTramos] = useState<SueldosBasicoHistorial[]>([]);
+  const [idCambiandoHorario, setIdCambiandoHorario] = useState<string | null>(null);
+  const [horarioNuevo, setHorarioNuevo] = useState('');
   const [choferes, setChoferes] = useState<Chofer[]>([]);
 
   useEffect(() => { if (!empresa && empresas[0]) setEmpresa(empresas[0].id); }, [empresas, empresa]);
@@ -181,6 +183,17 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     } catch (e) {
       toast('Error: ' + (e instanceof Error ? e.message : ''), 'err');
     }
+  }
+
+  function abrirPopupHorario(l: FichadasLegajo) {
+    setIdCambiandoHorario(l.id);
+    setHorarioNuevo(l.horario || '');
+  }
+
+  async function confirmarCambioHorario() {
+    if (!idCambiandoHorario) return;
+    await editar(idCambiandoHorario, 'horario', horarioNuevo);
+    setIdCambiandoHorario(null);
   }
 
   function abrirBaja(id: string) {
@@ -363,6 +376,28 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
         </>
       )}
 
+      {idCambiandoHorario && (() => {
+        const l = legajos.find((x) => x.id === idCambiandoHorario);
+        return (
+          <div className="modal-bg" onClick={() => setIdCambiandoHorario(null)}>
+            <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 10px' }}>Horario de "{l?.nombre}"</h3>
+              <div className="field">
+                <label>Horario</label>
+                <select value={horarioNuevo} onChange={(e) => setHorarioNuevo(e.target.value)}>
+                  <option value="">Sin horario</option>
+                  {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
+                </select>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+                <button className="secondary" onClick={() => setIdCambiandoHorario(null)}>Cerrar</button>
+                <button onClick={confirmarCambioHorario}>Confirmar</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {idCambiandoCategoria && (() => {
         const l = legajos.find((x) => x.id === idCambiandoCategoria);
         return (
@@ -436,9 +471,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 </td>
                 {conHorario && (
                   <td>
-                    <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)} style={{ width: 150 }} title={horarios.find((h) => h.id === l.horario)?.nombre}>
-                      {horarios.map((h) => <option key={h.id} value={h.id}>{resumenHorario(h)}</option>)}
-                    </select>
+                    {(() => { const h = horarios.find((x) => x.id === l.horario); return h ? resumenHorario(h) : 'Sin horario'; })()}{' '}
+                    <button className="small secondary" onClick={() => abrirPopupHorario(l)} title="Cambiar horario">✎</button>
                   </td>
                 )}
                 <td>
