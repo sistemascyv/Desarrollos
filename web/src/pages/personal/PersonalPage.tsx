@@ -3,25 +3,27 @@ import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
 import { fechaSola } from '../../lib/format';
-import { hhmmAMinutos, fmtDur, MOTIVOS_BAJA } from '../fichadas/motor';
+import { hhmmAMinutos, fmtDur, fmtAbsHora, MOTIVOS_BAJA } from '../fichadas/motor';
 import { cambiarBasicoLegajo } from '../../lib/basicoHistorial';
 import type { Chofer, DiaHorario, FichadasCategoria, FichadasEmpresa, FichadasHorario, FichadasLegajo, HoraExtraFija, SueldosBasicoHistorial } from '../../types';
 
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-// Nombres cortos para el desplegable de Área en las tablas de Empleados --
-// los nombres completos (ej. "OPERATIVOS - CARGA GENERAL") hacen esa
-// columna demasiado ancha. El valor guardado sigue siendo el id real.
-const AREA_CORTA: Record<string, string> = {
-  'C. V. CORDOBA': 'CBA',
-  'C. V. BS AS': 'BS AS',
-  'C.V. ROSARIO': 'ROSARIO',
-  ADMINISTRATIVOS: 'ADM.',
-  'OPERATIVOS - CARGA GENERAL': 'OPER. CARGA GRAL.',
-  'ADM. TRAFICO': 'TRÁFICO',
-  MANTENIMIENTO: 'MANT.',
-};
-function areaCorta(nombre: string): string {
-  return AREA_CORTA[nombre] || nombre;
+const DIAS_CORTO = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+// Resumen compacto para el desplegable de Horario en las tablas de
+// Empleados -- el nombre completo (ej. "Corrido - Entrada 08:30 - con día
+// Sábado - Administrativos") hace esa columna demasiado ancha. Esto saca
+// el rango de días y el horario real de trabajo (ej. "Lun a Vie 08:30 a
+// 17:18"), ignorando el nombre descriptivo.
+function resumenHorario(h: FichadasHorario): string {
+  const diasTrabaja = h.dias.filter((d) => d.trabaja && d.pares.length > 0);
+  if (!diasTrabaja.length) return h.nombre;
+  const nums = diasTrabaja.map((d) => d.dia).sort((a, b) => a - b);
+  const desde = DIAS_CORTO[nums[0] - 1];
+  const hasta = DIAS_CORTO[nums[nums.length - 1] - 1];
+  const dias = desde === hasta ? desde : `${desde} a ${hasta}`;
+  const inicios = diasTrabaja.flatMap((d) => d.pares.map((p) => p[0]));
+  const fines = diasTrabaja.flatMap((d) => d.pares.map((p) => p[1]));
+  return `${dias} ${fmtAbsHora(Math.min(...inicios))} a ${fmtAbsHora(Math.max(...fines))}`;
 }
 const SUB_TABS = [
   { id: 'empleados', label: 'Empleados' },
@@ -428,14 +430,14 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 <td>{l.nro_tarjeta}</td>
                 <td className="admin-name">{l.nombre}</td>
                 <td>
-                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)} title={empresas.find((a) => a.id === l.empresa)?.nombre}>
-                    {empresas.map((a) => <option key={a.id} value={a.id}>{areaCorta(a.nombre)}</option>)}
+                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)} style={{ width: 110 }}>
+                    {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
                   </select>
                 </td>
                 {conHorario && (
                   <td>
-                    <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)}>
-                      {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
+                    <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)} style={{ width: 150 }} title={horarios.find((h) => h.id === l.horario)?.nombre}>
+                      {horarios.map((h) => <option key={h.id} value={h.id}>{resumenHorario(h)}</option>)}
                     </select>
                   </td>
                 )}
