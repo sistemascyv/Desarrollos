@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
-import { AdminSimpleTab } from '../admin/AdminSimpleTab';
 import type { Chofer, FichadasEmpresa, FichadasLegajo } from '../../types';
 
 // Muchos choferes reales nunca tuvieron una ficha en Personal -- solo
@@ -80,7 +79,6 @@ export function ChoferesTab({ version, onChanged }: { version: number; onChanged
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
 
-  const legajoPorId = new Map(legajos.map((l) => [l.id, l]));
   const legajosOcupados = new Set(choferes.map((c) => c.legajo).filter(Boolean));
   const legajosLibres = legajos.filter((l) => !legajosOcupados.has(l.id) && l.estado);
   const choferesSinLegajo = choferes.filter((c) => !c.legajo);
@@ -119,58 +117,43 @@ export function ChoferesTab({ version, onChanged }: { version: number; onChanged
         </div>
       )}
 
-      <AdminSimpleTab<Chofer>
-        title="Choferes"
-        collection="choferes"
-        activoReadOnly
-        columns={[
-          { field: 'nombre', label: 'Nombre' },
-          { field: 'localidad', label: 'Localidad' },
-          {
-            field: 'legajo', label: 'Legajo', type: 'select',
-            options: legajos.map((l) => ({ value: l.id, label: l.nombre + (l.nro_legajo ? ' (' + l.nro_legajo + ')' : '') })),
-            render: (v) => { const l = legajoPorId.get(String(v || '')); return l ? l.nombre : '⚠ Sin legajo vinculado'; },
-          },
-        ]}
-        searchFields={['nombre', 'localidad']}
-        version={version}
-        onChanged={onChanged}
-        form={
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <div className="field" style={{ flex: 1 }}><label>Nombre</label><input value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
-            <div className="field"><label>Localidad</label><input value={localidad} onChange={(e) => setLocalidad(e.target.value)} /></div>
-            <div className="field">
-              <label>Legajo (Personal)</label>
-              <div className="row" style={{ gap: 4 }}>
-                <button type="button" className={modoLegajo === 'existente' ? 'small' : 'small secondary'} onClick={() => setModoLegajo('existente')}>Elegir existente</button>
-                <button type="button" className={modoLegajo === 'nuevo' ? 'small' : 'small secondary'} onClick={() => setModoLegajo('nuevo')}>Crear nuevo</button>
-              </div>
+      <div className="card">
+        <h3 style={{ margin: '0 0 6px', fontSize: 13 }}>Agregar chofer nuevo</h3>
+        <div className="hint">Un chofer que recién entra a la empresa — queda con su legajo ya vinculado y aparece arriba, en "Empleados choferes".</div>
+        <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+          <div className="field" style={{ flex: 1 }}><label>Nombre</label><input value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
+          <div className="field"><label>Localidad</label><input value={localidad} onChange={(e) => setLocalidad(e.target.value)} /></div>
+          <div className="field">
+            <label>Legajo (Personal)</label>
+            <div className="row" style={{ gap: 4 }}>
+              <button type="button" className={modoLegajo === 'existente' ? 'small' : 'small secondary'} onClick={() => setModoLegajo('existente')}>Elegir existente</button>
+              <button type="button" className={modoLegajo === 'nuevo' ? 'small' : 'small secondary'} onClick={() => setModoLegajo('nuevo')}>Crear nuevo</button>
             </div>
-            {modoLegajo === 'existente' ? (
-              <div className="field" style={{ flex: 1 }}>
-                <label>&nbsp;</label>
-                <select value={legajoCreando} onChange={(e) => setLegajoCreando(e.target.value)}>
-                  <option value="">Elegir…</option>
-                  {legajosLibres.map((l) => <option key={l.id} value={l.id}>{l.nombre}{l.nro_legajo ? ' (' + l.nro_legajo + ')' : ''}</option>)}
+          </div>
+          {modoLegajo === 'existente' ? (
+            <div className="field" style={{ flex: 1 }}>
+              <label>&nbsp;</label>
+              <select value={legajoCreando} onChange={(e) => setLegajoCreando(e.target.value)}>
+                <option value="">Elegir…</option>
+                {legajosLibres.map((l) => <option key={l.id} value={l.id}>{l.nombre}{l.nro_legajo ? ' (' + l.nro_legajo + ')' : ''}</option>)}
+              </select>
+            </div>
+          ) : (
+            <>
+              <div className="field"><label>N° de Legajo</label><input value={nroLegajoNuevo} onChange={(e) => setNroLegajoNuevo(e.target.value)} style={{ width: 110 }} /></div>
+              <div className="field"><label>Fecha de alta</label><input type="date" value={fechaAltaNuevo} onChange={(e) => setFechaAltaNuevo(e.target.value)} /></div>
+              <div className="field">
+                <label>Área</label>
+                <select value={empresaNuevo} onChange={(e) => setEmpresaNuevo(e.target.value)}>
+                  <option value="">Sin área</option>
+                  {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
                 </select>
               </div>
-            ) : (
-              <>
-                <div className="field"><label>N° de Legajo</label><input value={nroLegajoNuevo} onChange={(e) => setNroLegajoNuevo(e.target.value)} style={{ width: 110 }} /></div>
-                <div className="field"><label>Fecha de alta</label><input type="date" value={fechaAltaNuevo} onChange={(e) => setFechaAltaNuevo(e.target.value)} /></div>
-                <div className="field">
-                  <label>Área</label>
-                  <select value={empresaNuevo} onChange={(e) => setEmpresaNuevo(e.target.value)}>
-                    <option value="">Sin área</option>
-                    {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
-                  </select>
-                </div>
-              </>
-            )}
-            <button onClick={create}>+ Agregar</button>
-          </div>
-        }
-      />
+            </>
+          )}
+          <button onClick={create}>+ Agregar</button>
+        </div>
+      </div>
     </>
   );
 }

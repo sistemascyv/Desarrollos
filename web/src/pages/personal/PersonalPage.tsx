@@ -90,7 +90,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChan
   const [idViendoHistorial, setIdViendoHistorial] = useState<string | null>(null);
   const [historialTramos, setHistorialTramos] = useState<SueldosBasicoHistorial[]>([]);
   const [choferes, setChoferes] = useState<Chofer[]>([]);
-  const [tipoFiltro, setTipoFiltro] = useState<'todos' | 'administrativos' | 'choferes'>('todos');
 
   useEffect(() => { if (!empresa && empresas[0]) setEmpresa(empresas[0].id); }, [empresas, empresa]);
   useEffect(() => { if (!horario && horarios[0]) setHorario(horarios[0].id); }, [horarios, horario]);
@@ -105,11 +104,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChan
   }, []);
 
   const legajosDeChofer = new Set(choferes.map((c) => c.legajo).filter(Boolean));
-  const legajosFiltrados = legajos.filter((l) => {
-    if (tipoFiltro === 'todos') return true;
-    const esChofer = legajosDeChofer.has(l.id);
-    return tipoFiltro === 'choferes' ? esChofer : !esChofer;
-  });
+  const administrativos = legajos.filter((l) => !legajosDeChofer.has(l.id));
+  const choferesConLegajo = legajos.filter((l) => legajosDeChofer.has(l.id));
 
   async function agregar() {
     if (!nroTarjeta.trim() || !nombre.trim()) { toast('Completá al menos N° Tarjeta y Nombre.', 'warn'); return; }
@@ -405,27 +401,29 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChan
         );
       })()}
 
-      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados cargados ({legajosFiltrados.length})</h3>
-      <div className="row" style={{ marginBottom: 8 }}>
-        <div className="field">
-          <label>Tipo</label>
-          <select value={tipoFiltro} onChange={(e) => setTipoFiltro(e.target.value as typeof tipoFiltro)}>
-            <option value="todos">Todos</option>
-            <option value="administrativos">Administrativos</option>
-            <option value="choferes">Choferes</option>
-          </select>
-        </div>
+      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados administrativos ({administrativos.length})</h3>
+      {tablaEmpleados(administrativos)}
+
+      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados choferes ({choferesConLegajo.length})</h3>
+      {tablaEmpleados(choferesConLegajo)}
+
+      <div style={{ marginTop: 24 }}>
+        <ChoferesTab version={version} onChanged={onChanged} />
       </div>
+    </>
+  );
+
+  function tablaEmpleados(lista: FichadasLegajo[]) {
+    return (
       <div className="table-wrap" style={{ maxHeight: '50vh' }}>
         <table>
-          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Tipo</th><th>Área</th><th>Horario</th><th>Fecha alta</th><th>Categoría</th><th>Básico</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th><th>Horario</th><th>Fecha alta</th><th>Categoría</th><th>Básico</th><th>Estado</th><th></th></tr></thead>
           <tbody>
-            {legajosFiltrados.map((l) => (
+            {lista.map((l) => (
               <tr key={l.id} className={!l.estado ? 'inactivo' : ''}>
                 <td>{l.nro_legajo}</td>
                 <td>{l.nro_tarjeta}</td>
                 <td className="admin-name">{l.nombre}</td>
-                <td>{legajosDeChofer.has(l.id) ? 'Chofer' : 'Administrativo'}</td>
                 <td>
                   <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)}>
                     {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
@@ -459,15 +457,12 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChan
                 <td><button className="small danger" onClick={() => eliminar(l.id)}>Eliminar</button></td>
               </tr>
             ))}
+            {lista.length === 0 && <tr><td className="empty" colSpan={9}>Sin registros.</td></tr>}
           </tbody>
         </table>
       </div>
-
-      <div style={{ marginTop: 24 }}>
-        <ChoferesTab version={version} onChanged={onChanged} />
-      </div>
-    </>
-  );
+    );
+  }
 }
 
 // ---------- edición de 7 días (compartida por Horario personalizado y Plantillas) ----------
