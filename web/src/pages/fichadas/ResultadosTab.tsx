@@ -4,7 +4,7 @@ import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { isoDate, fechaSola } from '../../lib/format';
 import { procesarPeriodo, fmtAbsHora, fmtDur, hhmmAMinutos, detectarDeposito, CAUSAS_AUSENTISMO, type ResultadoDia } from './motor';
-import type { FichadasEmpresa, FichadasFeriado, FichadasLegajo, FichadasMarca, FichadasNovedad, FichadasVacacion, HistorialLegajo } from '../../types';
+import type { Chofer, FichadasEmpresa, FichadasFeriado, FichadasLegajo, FichadasMarca, FichadasNovedad, FichadasVacacion, HistorialLegajo } from '../../types';
 
 type SubTab = 'detalle' | 'ausencias' | 'extra' | 'resumen';
 type Formato = 'entradas_salidas' | 'horas_extra' | 'parte_diario' | 'ausentismo';
@@ -31,7 +31,7 @@ export function ResultadosTab() {
     if (!desde || !hasta) { toast('Elegí el rango de fechas.', 'warn'); return; }
     setCargando(true);
     try {
-      const [legajosTodos, marcas, novedades, feriados, empresas, historial, vacaciones] = await Promise.all([
+      const [legajosTodos, marcas, novedades, feriados, empresas, historial, vacaciones, choferes] = await Promise.all([
         // sin filtro estado: un ex-empleado tiene que poder consultarse en
         // períodos pasados igual que ya hacen Horas Extras/Ausentismo/Rotación
         pb.collection('fichadas_legajos').getFullList<FichadasLegajo>({ expand: 'empresa,horario' }),
@@ -44,11 +44,17 @@ export function ResultadosTab() {
         pb.collection('fichadas_legajo_historial').getFullList<HistorialLegajo>(),
         // períodos que se superponen con el rango pedido (pueden empezar antes o terminar después)
         pb.collection('fichadas_vacaciones').getFullList<FichadasVacacion>({ filter: pb.filter('desde <= {:h} && hasta >= {:d}', { d: desde, h: hasta }) }),
+        pb.collection('choferes').getFullList<Chofer>(),
       ]);
+      // Fichadas es solo para quienes fichan con el reloj -- los choferes
+      // no, aunque ahora tengan legajo vinculado en Personal (si no se
+      // excluyen acá, el motor los procesa como ausentes todos los días).
+      const legajosDeChofer = new Set(choferes.map((c) => c.legajo).filter(Boolean));
+      const legajosSinChoferes = legajosTodos.filter((l) => !legajosDeChofer.has(l.id));
       // ex-empleados SIN fecha_baja cargada (caso legacy): no inventar horas
       // extra fijas para todo el período. Con fecha_baja, el recorte de
       // ventana en procesarPeriodo ya corta sus horas fijas justo después.
-      const legajos = legajosTodos.map((l) => ((l.estado || l.fecha_baja) ? l : { ...l, horas_extra_fijas: null }));
+      const legajos = legajosSinChoferes.map((l) => ((l.estado || l.fecha_baja) ? l : { ...l, horas_extra_fijas: null }));
       const empresaNombrePorId = new Map(empresas.map((e) => [e.id, e.nombre]));
       const { resultados: res, tarjetasSinLegajo } = procesarPeriodo({
         legajos, marcas, novedades, feriados, historial, vacaciones, empresaNombrePorId, desde, hasta,

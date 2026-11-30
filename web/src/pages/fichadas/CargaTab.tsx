@@ -3,7 +3,7 @@ import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
 import { parsearTxtReloj, CAUSAS_AUSENTISMO, type MarcaParseada } from './motor';
-import type { FichadasEmpresa, FichadasFeriado, FichadasLegajo } from '../../types';
+import type { Chofer, FichadasEmpresa, FichadasFeriado, FichadasLegajo } from '../../types';
 
 function readFileAsText(file: File): Promise<string> {
   return new Promise((res, rej) => {
@@ -52,13 +52,18 @@ export function CargaTab() {
 
   async function cargarListas() {
     try {
-      const [l, e] = await Promise.all([
+      const [l, e, ch] = await Promise.all([
         pb.collection('fichadas_legajos').getFullList<FichadasLegajo>({ sort: 'nombre', filter: 'estado = true' }),
         pb.collection('fichadas_empresas').getFullList<FichadasEmpresa>({ sort: 'nombre' }),
+        pb.collection('choferes').getFullList<Chofer>(),
       ]);
-      setLegajos(l);
+      // Fichadas es solo para quienes fichan con el reloj -- los choferes
+      // no, aunque ahora tengan legajo vinculado en Personal.
+      const legajosDeChofer = new Set(ch.map((c) => c.legajo).filter(Boolean));
+      const lSinChoferes = l.filter((x) => !legajosDeChofer.has(x.id));
+      setLegajos(lSinChoferes);
       setEmpresas(e);
-      if (l.length) setNovLegajo(l[0].id);
+      if (lSinChoferes.length) setNovLegajo(lSinChoferes[0].id);
       if (e.length) setNovArea(e[0].id);
     } catch (e) {
       toast('No se pudieron cargar empleados/áreas: ' + (e instanceof Error ? e.message : ''), 'err');
