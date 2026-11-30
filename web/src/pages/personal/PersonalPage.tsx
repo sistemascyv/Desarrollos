@@ -5,7 +5,6 @@ import { useConfirm } from '../../lib/ConfirmContext';
 import { fechaSola } from '../../lib/format';
 import { hhmmAMinutos, fmtDur, MOTIVOS_BAJA } from '../fichadas/motor';
 import { cambiarBasicoLegajo } from '../../lib/basicoHistorial';
-import { ChoferesTab } from './ChoferesTab';
 import type { Chofer, DiaHorario, FichadasCategoria, FichadasEmpresa, FichadasHorario, FichadasLegajo, HoraExtraFija, SueldosBasicoHistorial } from '../../types';
 
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -56,7 +55,7 @@ export function PersonalPage() {
           ))}
         </div>
         <div style={{ marginTop: 14 }}>
-          {subTab === 'empleados' && <EmpleadosSub empresas={empresas} horarios={horarios} legajos={legajos} categorias={categorias} version={tick} onChanged={refrescar} />}
+          {subTab === 'empleados' && <EmpleadosSub empresas={empresas} horarios={horarios} legajos={legajos} categorias={categorias} onChanged={refrescar} />}
           {subTab === 'horario_personal' && <HorarioPersonalSub legajos={legajos} onChanged={refrescar} />}
           {subTab === 'horas_fijas' && <HorasFijasSub legajos={legajos} onChanged={refrescar} />}
           {subTab === 'plantillas' && <PlantillasSub horarios={horarios} legajos={legajos} onChanged={refrescar} />}
@@ -69,7 +68,7 @@ export function PersonalPage() {
 
 // ---------- Empleados ----------
 
-function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChanged }: { empresas: FichadasEmpresa[]; horarios: FichadasHorario[]; legajos: FichadasLegajo[]; categorias: FichadasCategoria[]; version: number; onChanged: () => void }) {
+function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { empresas: FichadasEmpresa[]; horarios: FichadasHorario[]; legajos: FichadasLegajo[]; categorias: FichadasCategoria[]; onChanged: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [nroLegajo, setNroLegajo] = useState('');
@@ -406,10 +405,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, version, onChan
 
       <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados choferes ({choferesConLegajo.length})</h3>
       {tablaEmpleados(choferesConLegajo)}
-
-      <div style={{ marginTop: 24 }}>
-        <ChoferesTab version={version} onChanged={onChanged} />
-      </div>
     </>
   );
 
