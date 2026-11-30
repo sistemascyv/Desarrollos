@@ -8,6 +8,21 @@ import { cambiarBasicoLegajo } from '../../lib/basicoHistorial';
 import type { Chofer, DiaHorario, FichadasCategoria, FichadasEmpresa, FichadasHorario, FichadasLegajo, HoraExtraFija, SueldosBasicoHistorial } from '../../types';
 
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+// Nombres cortos para el desplegable de Área en las tablas de Empleados --
+// los nombres completos (ej. "OPERATIVOS - CARGA GENERAL") hacen esa
+// columna demasiado ancha. El valor guardado sigue siendo el id real.
+const AREA_CORTA: Record<string, string> = {
+  'C. V. CORDOBA': 'CBA',
+  'C. V. BS AS': 'BS AS',
+  'C.V. ROSARIO': 'ROSARIO',
+  ADMINISTRATIVOS: 'ADM.',
+  'OPERATIVOS - CARGA GENERAL': 'OPER. CARGA GRAL.',
+  'ADM. TRAFICO': 'TRÁFICO',
+  MANTENIMIENTO: 'MANT.',
+};
+function areaCorta(nombre: string): string {
+  return AREA_CORTA[nombre] || nombre;
+}
 const SUB_TABS = [
   { id: 'empleados', label: 'Empleados' },
   { id: 'horario_personal', label: 'Horario personalizado' },
@@ -86,7 +101,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const [categoriaNueva, setCategoriaNueva] = useState('');
   const [vigenciaDesde, setVigenciaDesde] = useState('');
   const [guardandoCategoria, setGuardandoCategoria] = useState(false);
-  const [idViendoHistorial, setIdViendoHistorial] = useState<string | null>(null);
   const [historialTramos, setHistorialTramos] = useState<SueldosBasicoHistorial[]>([]);
   const [choferes, setChoferes] = useState<Chofer[]>([]);
 
@@ -164,20 +178,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
       onChanged();
     } catch (e) {
       toast('Error: ' + (e instanceof Error ? e.message : ''), 'err');
-    }
-  }
-
-  async function abrirHistorial(legajoId: string) {
-    setIdViendoHistorial(legajoId);
-    setHistorialTramos([]);
-    try {
-      const tramos = await pb.collection('sueldos_basico_historial').getFullList<SueldosBasicoHistorial>({
-        filter: pb.filter('legajo = {:l}', { l: legajoId }),
-        sort: '-vigencia_desde',
-      });
-      setHistorialTramos(tramos);
-    } catch (e) {
-      toast('No se pudo cargar el historial: ' + (e instanceof Error ? e.message : ''), 'err');
     }
   }
 
@@ -263,10 +263,23 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     }
   }
 
-  function abrirCambioCategoria(l: FichadasLegajo) {
+  // Un solo popup para cambiar categoría y ver el historial de básico --
+  // antes eran 2 bloques separados (uno por "Cambiar/Asignar", otro por
+  // "Ver historial"), cada uno empujando la fila hacia abajo en la tabla.
+  async function abrirPopupCategoria(l: FichadasLegajo) {
     setIdCambiandoCategoria(l.id);
     setCategoriaNueva(l.categoria || '');
     setVigenciaDesde(l.categoria ? '' : (l.fecha_alta || ''));
+    setHistorialTramos([]);
+    try {
+      const tramos = await pb.collection('sueldos_basico_historial').getFullList<SueldosBasicoHistorial>({
+        filter: pb.filter('legajo = {:l}', { l: l.id }),
+        sort: '-vigencia_desde',
+      });
+      setHistorialTramos(tramos);
+    } catch (e) {
+      toast('No se pudo cargar el historial: ' + (e instanceof Error ? e.message : ''), 'err');
+    }
   }
 
   async function confirmarCambioCategoria() {
@@ -351,52 +364,47 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
       {idCambiandoCategoria && (() => {
         const l = legajos.find((x) => x.id === idCambiandoCategoria);
         return (
-          <>
-            <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>
-              {l?.categoria ? 'Cambiar categoría de' : 'Asignar categoría a'} "{l?.nombre}"
-            </h3>
-            <div className="hint">El básico se toma automáticamente del "Básico sugerido" de la categoría elegida (Sueldos → Categorías) — ya no se edita a mano.</div>
-            <div className="row" style={{ marginTop: 6 }}>
-              <div className="field">
-                <label>Categoría</label>
-                <select value={categoriaNueva} onChange={(e) => setCategoriaNueva(e.target.value)}>
-                  <option value="">Elegir…</option>
-                  {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-                </select>
+          <div className="modal-bg" onClick={() => setIdCambiandoCategoria(null)}>
+            <div className="modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 6px' }}>
+                {l?.categoria ? 'Cambiar categoría de' : 'Asignar categoría a'} "{l?.nombre}"
+              </h3>
+              <div className="hint">El básico se toma automáticamente del "Básico sugerido" de la categoría elegida (Sueldos → Categorías) — ya no se edita a mano.</div>
+              <div className="row" style={{ marginTop: 10 }}>
+                <div className="field" style={{ flex: 1 }}>
+                  <label>Categoría</label>
+                  <select value={categoriaNueva} onChange={(e) => setCategoriaNueva(e.target.value)}>
+                    <option value="">Elegir…</option>
+                    {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                  </select>
+                </div>
+                <div className="field"><label>Vigente desde</label><input type="date" value={vigenciaDesde} onChange={(e) => setVigenciaDesde(e.target.value)} /></div>
               </div>
-              <div className="field"><label>Vigente desde</label><input type="date" value={vigenciaDesde} onChange={(e) => setVigenciaDesde(e.target.value)} /></div>
-              <button onClick={confirmarCambioCategoria} disabled={guardandoCategoria}>{guardandoCategoria ? 'Guardando…' : 'Confirmar'}</button>
-              <button className="secondary" onClick={() => setIdCambiandoCategoria(null)}>Cancelar</button>
-            </div>
-          </>
-        );
-      })()}
 
-      {idViendoHistorial && (() => {
-        const l = legajos.find((x) => x.id === idViendoHistorial);
-        return (
-          <>
-            <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Historial de básico de "{l?.nombre}"</h3>
-            <div className="table-wrap" style={{ maxHeight: 220 }}>
-              <table>
-                <thead><tr><th>Categoría</th><th className="num">Básico</th><th>Vigente desde</th><th>Vigente hasta</th></tr></thead>
-                <tbody>
-                  {historialTramos.map((t) => (
-                    <tr key={t.id}>
-                      <td>{categorias.find((c) => c.id === t.categoria)?.nombre || '—'}</td>
-                      <td className="num">{t.basico.toLocaleString('es-AR')}</td>
-                      <td>{fechaSola(t.vigencia_desde)}</td>
-                      <td>{t.vigencia_hasta ? fechaSola(t.vigencia_hasta) : 'Actual'}</td>
-                    </tr>
-                  ))}
-                  {!historialTramos.length && <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Sin historial todavía.</td></tr>}
-                </tbody>
-              </table>
+              <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '16px 0 6px' }}>Historial de básico</h3>
+              <div className="table-wrap" style={{ maxHeight: 180 }}>
+                <table>
+                  <thead><tr><th>Categoría</th><th className="num">Básico</th><th>Vigente desde</th><th>Vigente hasta</th></tr></thead>
+                  <tbody>
+                    {historialTramos.map((t) => (
+                      <tr key={t.id}>
+                        <td>{categorias.find((c) => c.id === t.categoria)?.nombre || '—'}</td>
+                        <td className="num">{t.basico.toLocaleString('es-AR')}</td>
+                        <td>{fechaSola(t.vigencia_desde)}</td>
+                        <td>{t.vigencia_hasta ? fechaSola(t.vigencia_hasta) : 'Actual'}</td>
+                      </tr>
+                    ))}
+                    {!historialTramos.length && <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Sin historial todavía.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+                <button className="secondary" onClick={() => setIdCambiandoCategoria(null)}>Cerrar</button>
+                <button onClick={confirmarCambioCategoria} disabled={guardandoCategoria}>{guardandoCategoria ? 'Guardando…' : 'Confirmar'}</button>
+              </div>
             </div>
-            <div className="row" style={{ marginTop: 8 }}>
-              <button className="secondary" onClick={() => setIdViendoHistorial(null)}>Cerrar</button>
-            </div>
-          </>
+          </div>
         );
       })()}
 
@@ -420,8 +428,8 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 <td>{l.nro_tarjeta}</td>
                 <td className="admin-name">{l.nombre}</td>
                 <td>
-                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)}>
-                    {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)} title={empresas.find((a) => a.id === l.empresa)?.nombre}>
+                    {empresas.map((a) => <option key={a.id} value={a.id}>{areaCorta(a.nombre)}</option>)}
                   </select>
                 </td>
                 {conHorario && (
@@ -436,10 +444,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 </td>
                 <td>
                   {categorias.find((c) => c.id === l.categoria)?.nombre || 'Sin categoría'}{' '}
-                  <button className="small secondary" onClick={() => abrirCambioCategoria(l)}>
-                    {l.categoria ? 'Cambiar' : 'Asignar'}
-                  </button>{' '}
-                  <button className="small secondary" onClick={() => abrirHistorial(l.id)}>Ver historial</button>
+                  <button className="small secondary" onClick={() => abrirPopupCategoria(l)} title="Cambiar categoría / ver historial">✎</button>
                 </td>
                 <td className="num">{l.basico != null ? l.basico.toLocaleString('es-AR') : '—'}</td>
                 <td>
