@@ -99,13 +99,11 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const [motivoBaja, setMotivoBaja] = useState('');
   const [idEnReingreso, setIdEnReingreso] = useState<string | null>(null);
   const [fechaAltaNueva, setFechaAltaNueva] = useState('');
-  const [idCambiandoCategoria, setIdCambiandoCategoria] = useState<string | null>(null);
+  const [idEditando, setIdEditando] = useState<string | null>(null);
   const [categoriaNueva, setCategoriaNueva] = useState('');
   const [vigenciaDesde, setVigenciaDesde] = useState('');
   const [guardandoCategoria, setGuardandoCategoria] = useState(false);
   const [historialTramos, setHistorialTramos] = useState<SueldosBasicoHistorial[]>([]);
-  const [idCambiandoHorario, setIdCambiandoHorario] = useState<string | null>(null);
-  const [horarioNuevo, setHorarioNuevo] = useState('');
   const [choferes, setChoferes] = useState<Chofer[]>([]);
 
   useEffect(() => { if (!empresa && empresas[0]) setEmpresa(empresas[0].id); }, [empresas, empresa]);
@@ -183,17 +181,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     } catch (e) {
       toast('Error: ' + (e instanceof Error ? e.message : ''), 'err');
     }
-  }
-
-  function abrirPopupHorario(l: FichadasLegajo) {
-    setIdCambiandoHorario(l.id);
-    setHorarioNuevo(l.horario || '');
-  }
-
-  async function confirmarCambioHorario() {
-    if (!idCambiandoHorario) return;
-    await editar(idCambiandoHorario, 'horario', horarioNuevo);
-    setIdCambiandoHorario(null);
   }
 
   function abrirBaja(id: string) {
@@ -278,11 +265,11 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     }
   }
 
-  // Un solo popup para cambiar categoría y ver el historial de básico --
-  // antes eran 2 bloques separados (uno por "Cambiar/Asignar", otro por
-  // "Ver historial"), cada uno empujando la fila hacia abajo en la tabla.
-  async function abrirPopupCategoria(l: FichadasLegajo) {
-    setIdCambiandoCategoria(l.id);
+  // Un solo popup por fila para editar todo (área, horario, categoría) y
+  // ver el historial de básico -- antes eran botones/selects sueltos por
+  // columna, cada uno empujando la fila hacia abajo o ensanchándola.
+  async function abrirEditor(l: FichadasLegajo) {
+    setIdEditando(l.id);
     setCategoriaNueva(l.categoria || '');
     setVigenciaDesde(l.categoria ? '' : (l.fecha_alta || ''));
     setHistorialTramos([]);
@@ -298,18 +285,22 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   }
 
   async function confirmarCambioCategoria() {
-    if (!idCambiandoCategoria) return;
+    if (!idEditando) return;
     if (!categoriaNueva) { toast('Elegí una categoría.', 'warn'); return; }
     if (!vigenciaDesde) { toast('Completá la fecha de vigencia.', 'warn'); return; }
     const categoria = categorias.find((c) => c.id === categoriaNueva);
     setGuardandoCategoria(true);
     try {
       const resultado = await cambiarBasicoLegajo({
-        legajoId: idCambiandoCategoria, categoriaId: categoriaNueva,
+        legajoId: idEditando, categoriaId: categoriaNueva,
         basicoSugerido: categoria?.basico_sugerido, vigenciaDesde,
       });
       if (!resultado.ok) { toast(resultado.error, 'warn'); return; }
-      setIdCambiandoCategoria(null);
+      const tramos = await pb.collection('sueldos_basico_historial').getFullList<SueldosBasicoHistorial>({
+        filter: pb.filter('legajo = {:l}', { l: idEditando }),
+        sort: '-vigencia_desde',
+      });
+      setHistorialTramos(tramos);
       onChanged();
       toast('Categoría y básico actualizados.', 'ok');
     } catch (e) {
@@ -376,35 +367,35 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
         </>
       )}
 
-      {idCambiandoHorario && (() => {
-        const l = legajos.find((x) => x.id === idCambiandoHorario);
+      {idEditando && (() => {
+        const l = legajos.find((x) => x.id === idEditando);
+        if (!l) return null;
+        const esChofer = legajosDeChofer.has(l.id);
         return (
-          <div className="modal-bg" onClick={() => setIdCambiandoHorario(null)}>
-            <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-              <h3 style={{ margin: '0 0 10px' }}>Horario de "{l?.nombre}"</h3>
-              <div className="field">
-                <label>Horario</label>
-                <select value={horarioNuevo} onChange={(e) => setHorarioNuevo(e.target.value)}>
-                  <option value="">Sin horario</option>
-                  {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
-                </select>
+          <div className="modal-bg" onClick={() => setIdEditando(null)}>
+            <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+              <h3 style={{ margin: '0 0 10px' }}>Editar a "{l.nombre}"</h3>
+              <div className="row">
+                <div className="field" style={{ flex: 1 }}>
+                  <label>Área</label>
+                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)}>
+                    <option value="">Sin área</option>
+                    {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
+                  </select>
+                </div>
+                {!esChofer && (
+                  <div className="field" style={{ flex: 1 }}>
+                    <label>Horario</label>
+                    <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)}>
+                      <option value="">Sin horario</option>
+                      {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
+                    </select>
+                  </div>
+                )}
               </div>
-              <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
-                <button className="secondary" onClick={() => setIdCambiandoHorario(null)}>Cerrar</button>
-                <button onClick={confirmarCambioHorario}>Confirmar</button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
-      {idCambiandoCategoria && (() => {
-        const l = legajos.find((x) => x.id === idCambiandoCategoria);
-        return (
-          <div className="modal-bg" onClick={() => setIdCambiandoCategoria(null)}>
-            <div className="modal" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
-              <h3 style={{ margin: '0 0 6px' }}>
-                {l?.categoria ? 'Cambiar categoría de' : 'Asignar categoría a'} "{l?.nombre}"
+              <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '16px 0 6px' }}>
+                {l.categoria ? 'Cambiar categoría' : 'Asignar categoría'}
               </h3>
               <div className="hint">El básico se toma automáticamente del "Básico sugerido" de la categoría elegida (Sueldos → Categorías) — ya no se edita a mano.</div>
               <div className="row" style={{ marginTop: 10 }}>
@@ -416,6 +407,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                   </select>
                 </div>
                 <div className="field"><label>Vigente desde</label><input type="date" value={vigenciaDesde} onChange={(e) => setVigenciaDesde(e.target.value)} /></div>
+                <button onClick={confirmarCambioCategoria} disabled={guardandoCategoria}>{guardandoCategoria ? 'Guardando…' : 'Confirmar'}</button>
               </div>
 
               <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '16px 0 6px' }}>Historial de básico</h3>
@@ -437,8 +429,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
               </div>
 
               <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
-                <button className="secondary" onClick={() => setIdCambiandoCategoria(null)}>Cerrar</button>
-                <button onClick={confirmarCambioCategoria} disabled={guardandoCategoria}>{guardandoCategoria ? 'Guardando…' : 'Confirmar'}</button>
+                <button className="secondary" onClick={() => setIdEditando(null)}>Cerrar</button>
               </div>
             </div>
           </div>
@@ -464,24 +455,14 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 <td>{l.nro_legajo}</td>
                 <td>{l.nro_tarjeta}</td>
                 <td className="admin-name">{l.nombre}</td>
-                <td>
-                  <select value={l.empresa || ''} onChange={(e) => editar(l.id, 'empresa', e.target.value)} style={{ width: 110 }}>
-                    {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
-                  </select>
-                </td>
+                <td>{empresas.find((a) => a.id === l.empresa)?.nombre || 'Sin área'}</td>
                 {conHorario && (
-                  <td>
-                    {(() => { const h = horarios.find((x) => x.id === l.horario); return h ? resumenHorario(h) : 'Sin horario'; })()}{' '}
-                    <button className="small secondary" onClick={() => abrirPopupHorario(l)} title="Cambiar horario">✎</button>
-                  </td>
+                  <td>{(() => { const h = horarios.find((x) => x.id === l.horario); return h ? resumenHorario(h) : 'Sin horario'; })()}</td>
                 )}
                 <td>
                   <input type="date" value={l.fecha_alta || ''} onChange={(e) => editar(l.id, 'fecha_alta', e.target.value)} />
                 </td>
-                <td>
-                  {categorias.find((c) => c.id === l.categoria)?.nombre || 'Sin categoría'}{' '}
-                  <button className="small secondary" onClick={() => abrirPopupCategoria(l)} title="Cambiar categoría / ver historial">✎</button>
-                </td>
+                <td>{categorias.find((c) => c.id === l.categoria)?.nombre || 'Sin categoría'}</td>
                 <td className="num">{l.basico != null ? l.basico.toLocaleString('es-AR') : '—'}</td>
                 <td>
                   {l.estado
@@ -492,7 +473,10 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                       </span>
                     )}
                 </td>
-                <td><button className="small danger" onClick={() => eliminar(l.id)}>Eliminar</button></td>
+                <td>
+                  <button className="small secondary" onClick={() => abrirEditor(l)} title="Editar área, horario y categoría">✎</button>{' '}
+                  <button className="small danger" onClick={() => eliminar(l.id)}>Eliminar</button>
+                </td>
               </tr>
             ))}
             {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 9 : 8}>Sin registros.</td></tr>}
