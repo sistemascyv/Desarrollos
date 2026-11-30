@@ -401,18 +401,18 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
       })()}
 
       <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados administrativos ({administrativos.length})</h3>
-      {tablaEmpleados(administrativos)}
+      {tablaEmpleados(administrativos, true)}
 
       <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '18px 0 8px' }}>Empleados choferes ({choferesConLegajo.length})</h3>
-      {tablaEmpleados(choferesConLegajo)}
+      {tablaEmpleados(choferesConLegajo, false)}
     </>
   );
 
-  function tablaEmpleados(lista: FichadasLegajo[]) {
+  function tablaEmpleados(lista: FichadasLegajo[], conHorario: boolean) {
     return (
       <div className="table-wrap" style={{ maxHeight: '50vh' }}>
         <table>
-          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th><th>Horario</th><th>Fecha alta</th><th>Categoría</th><th>Básico</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th>{conHorario && <th>Horario</th>}<th>Fecha alta</th><th>Categoría</th><th>Básico</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             {lista.map((l) => (
               <tr key={l.id} className={!l.estado ? 'inactivo' : ''}>
@@ -424,11 +424,13 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                     {empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}
                   </select>
                 </td>
-                <td>
-                  <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)}>
-                    {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
-                  </select>
-                </td>
+                {conHorario && (
+                  <td>
+                    <select value={l.horario || ''} onChange={(e) => editar(l.id, 'horario', e.target.value)}>
+                      {horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}
+                    </select>
+                  </td>
+                )}
                 <td>
                   <input type="date" value={l.fecha_alta || ''} onChange={(e) => editar(l.id, 'fecha_alta', e.target.value)} />
                 </td>
@@ -452,7 +454,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 <td><button className="small danger" onClick={() => eliminar(l.id)}>Eliminar</button></td>
               </tr>
             ))}
-            {lista.length === 0 && <tr><td className="empty" colSpan={9}>Sin registros.</td></tr>}
+            {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 9 : 8}>Sin registros.</td></tr>}
           </tbody>
         </table>
       </div>
