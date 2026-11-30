@@ -107,6 +107,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
   const [choferes, setChoferes] = useState<Chofer[]>([]);
   const [buscarAdmin, setBuscarAdmin] = useState('');
   const [buscarChofer, setBuscarChofer] = useState('');
+  const [agregandoEmpleado, setAgregandoEmpleado] = useState(false);
 
   useEffect(() => { if (!empresa && empresas[0]) setEmpresa(empresas[0].id); }, [empresas, empresa]);
   useEffect(() => { if (!horario && horarios[0]) setHorario(horarios[0].id); }, [horarios, horario]);
@@ -134,6 +135,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
         empresa: empresa || null, horario: horario || null, estado: true, fecha_alta: fechaAlta || null,
       });
       setNroLegajo(''); setNroTarjeta(''); setNombre(''); setFechaAlta('');
+      setAgregandoEmpleado(false);
       onChanged();
       toast('Empleado agregado.', 'ok');
     } catch (e) {
@@ -330,16 +332,27 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
 
   return (
     <>
-      <h3 style={{ fontSize: 13, color: 'var(--accent)', margin: '0 0 8px' }}>Agregar empleado nuevo</h3>
-      <div className="row">
-        <div className="field"><label>N° Legajo</label><input value={nroLegajo} onChange={(e) => setNroLegajo(e.target.value)} /></div>
-        <div className="field"><label>N° Tarjeta</label><input value={nroTarjeta} onChange={(e) => setNroTarjeta(e.target.value)} placeholder="Suele ser igual al legajo" /></div>
-        <div className="field" style={{ flex: 2 }}><label>Nombre</label><input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="APELLIDO NOMBRE" /></div>
-        <div className="field"><label>Área</label><select value={empresa} onChange={(e) => setEmpresa(e.target.value)}>{empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select></div>
-        <div className="field"><label>Horario</label><select value={horario} onChange={(e) => setHorario(e.target.value)}>{horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}</select></div>
-        <div className="field"><label>Fecha de alta</label><input type="date" value={fechaAlta} onChange={(e) => setFechaAlta(e.target.value)} /></div>
-        <button onClick={agregar}>Agregar</button>
-      </div>
+      <button onClick={() => setAgregandoEmpleado(true)}>+ Agregar nuevo empleado</button>
+
+      {agregandoEmpleado && (
+        <div className="modal-bg" onClick={() => setAgregandoEmpleado(false)}>
+          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 10px' }}>Agregar empleado nuevo</h3>
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <div className="field"><label>N° Legajo</label><input value={nroLegajo} onChange={(e) => setNroLegajo(e.target.value)} /></div>
+              <div className="field"><label>N° Tarjeta</label><input value={nroTarjeta} onChange={(e) => setNroTarjeta(e.target.value)} placeholder="Suele ser igual al legajo" /></div>
+              <div className="field" style={{ flex: 1, minWidth: 180 }}><label>Nombre</label><input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="APELLIDO NOMBRE" /></div>
+              <div className="field"><label>Área</label><select value={empresa} onChange={(e) => setEmpresa(e.target.value)}>{empresas.map((a) => <option key={a.id} value={a.id}>{a.nombre}</option>)}</select></div>
+              <div className="field"><label>Horario</label><select value={horario} onChange={(e) => setHorario(e.target.value)}>{horarios.map((h) => <option key={h.id} value={h.id}>{h.nombre}</option>)}</select></div>
+              <div className="field"><label>Fecha de alta</label><input type="date" value={fechaAlta} onChange={(e) => setFechaAlta(e.target.value)} /></div>
+            </div>
+            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+              <button className="secondary" onClick={() => setAgregandoEmpleado(false)}>Cancelar</button>
+              <button onClick={agregar}>Agregar</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {legajoEnBaja && (
         <>
