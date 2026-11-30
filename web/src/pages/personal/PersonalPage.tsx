@@ -466,7 +466,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     return (
       <div className="table-wrap" style={{ maxHeight: '50vh' }}>
         <table>
-          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th>{conHorario && <th>Horario</th>}<th>Fecha alta</th><th>Categoría</th><th>Básico</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Legajo</th><th>Tarjeta</th><th>Nombre</th><th>Área</th>{conHorario && <th>Horario</th>}<th>Fecha alta</th><th>Categoría</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             {lista.map((l) => (
               <tr key={l.id} className={!l.estado ? 'inactivo' : ''}>
@@ -479,7 +479,6 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 )}
                 <td>{l.fecha_alta ? fechaSola(l.fecha_alta) : '—'}</td>
                 <td>{categorias.find((c) => c.id === l.categoria)?.nombre || 'Sin categoría'}</td>
-                <td className="num">{l.basico != null ? l.basico.toLocaleString('es-AR') : '—'}</td>
                 <td>
                   {l.estado
                     ? <button className="small secondary" onClick={() => abrirBaja(l.id)}>Dar de baja</button>
@@ -495,7 +494,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
                 </td>
               </tr>
             ))}
-            {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 9 : 8}>Sin registros.</td></tr>}
+            {lista.length === 0 && <tr><td className="empty" colSpan={conHorario ? 8 : 7}>Sin registros.</td></tr>}
           </tbody>
         </table>
       </div>
