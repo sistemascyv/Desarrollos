@@ -113,6 +113,7 @@ export function PlanillaChoferesPage() {
   const [cruceSatelital, setCruceSatelital] = useState<CruceUnidad[] | null>(null);
   const [rendicionesGuardadas, setRendicionesGuardadas] = useState<RendicionChofer[]>([]);
   const [guardandoRendicion, setGuardandoRendicion] = useState(false);
+  const [detalleRendicion, setDetalleRendicion] = useState<RendicionChofer | null>(null);
 
   // Cada búsqueda lleva un número: si el usuario cambia de chofer/mes mientras
   // la anterior sigue en vuelo, la respuesta vieja se descarta en vez de pisar
@@ -921,6 +922,38 @@ export function PlanillaChoferesPage() {
         </div>
       </div>
 
+      <div className="card">
+        <h2>Rendiciones guardadas</h2>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Período</th><th className="num">Total a liquidar</th><th>Guardado por</th><th></th></tr></thead>
+            <tbody>
+              {rendicionesGuardadas.map((r) => (
+                <tr key={r.id}>
+                  <td>{fechaSola(r.periodo_desde)} a {fechaSola(r.periodo_hasta)}</td>
+                  <td className="num">{money(r.total_a_liquidar)}</td>
+                  <td>{r.guardado_por || '—'} · {fechaHora(r.updated)}</td>
+                  <td><button className="small secondary" onClick={() => setDetalleRendicion(r)}>Ver detalle</button></td>
+                </tr>
+              ))}
+              {!rendicionesGuardadas.length && <tr><td className="empty" colSpan={4}>Sin rendiciones guardadas todavía.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {detalleRendicion && (
+        <div className="modal-bg" onClick={() => setDetalleRendicion(null)}>
+          <div className="modal" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 10px' }}>Rendición — {fechaSola(detalleRendicion.periodo_desde)} a {fechaSola(detalleRendicion.periodo_hasta)}</h3>
+            <DetalleRendicion d={detalleRendicion.detalle as RendicionDetalle} />
+            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+              <button className="secondary" onClick={() => setDetalleRendicion(null)}>Cerrar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {modalOpen && (
         <TramoModal
           tramo={editingTramo}
@@ -933,5 +966,57 @@ export function PlanillaChoferesPage() {
         />
       )}
     </main>
+  );
+}
+
+function DetalleRendicion({ d }: { d: RendicionDetalle }) {
+  return (
+    <>
+      <div className="summary-grid summary-grid-compact" style={{ marginBottom: 14 }}>
+        <div className="stat"><div className="lbl">Total vales</div><div className="val">{money(d.summary.totalVales)}</div></div>
+        <div className="stat"><div className="lbl">Total gastos</div><div className="val">{money(d.summary.totalGastos)}</div></div>
+        <div className="stat"><div className="lbl">Monto alargue</div><div className="val">{money(d.summary.montoAlargue)}</div></div>
+        <div className="stat"><div className="lbl">Viáticos</div><div className="val">{money(d.summary.viaticos)}</div></div>
+        <div className={`stat ${d.summary.totalALiquidar >= 0 ? 'saldo-pos' : 'saldo-neg'}`}>
+          <div className="lbl">Total a liquidar</div>
+          <div className="val">{money(d.summary.totalALiquidar)}</div>
+        </div>
+      </div>
+      <h3 style={{ fontSize: 13, color: 'var(--accent)' }}>Tramos incluidos ({d.tramos.length})</h3>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Salida</th><th>Origen → Destino</th><th className="num">Km alargue</th><th className="num">Total gastos</th><th className="num">Permanencia</th></tr></thead>
+          <tbody>
+            {d.tramos.map((t) => (
+              <tr key={t.id}>
+                <td>{fechaSola(t.dia_salida)}</td>
+                <td>{t.origen || ''} → {t.destino || ''}</td>
+                <td className="num">{t.km_alargue || 0}</td>
+                <td className="num">{money(t.total_gastos)}</td>
+                <td className="num">{t.permanencia || 0}</td>
+              </tr>
+            ))}
+            {!d.tramos.length && <tr><td className="empty" colSpan={5}>Sin tramos incluidos.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <h3 style={{ fontSize: 13, color: 'var(--accent)', marginTop: 14 }}>Vales incluidos ({d.vales.length})</h3>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>N° Vale</th><th>Fecha</th><th className="num">Importe</th><th>Observación</th></tr></thead>
+          <tbody>
+            {d.vales.map((v, i) => (
+              <tr key={v.numero + '_' + i}>
+                <td>{v.numero}</td>
+                <td>{fechaSola(v.fecha)}</td>
+                <td className="num">{money(v.importe)}</td>
+                <td>{v.observacion || '—'}</td>
+              </tr>
+            ))}
+            {!d.vales.length && <tr><td className="empty" colSpan={4}>Sin vales incluidos.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
