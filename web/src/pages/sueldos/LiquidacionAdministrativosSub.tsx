@@ -24,6 +24,7 @@ export function LiquidacionAdministrativosSub() {
   const [resultado, setResultado] = useState<LiquidacionSueldoMensual | null>(null);
   const [aviso, setAviso] = useState('');
   const [periodoCalculado, setPeriodoCalculado] = useState('');
+  const [legajoCalculado, setLegajoCalculado] = useState('');
   const [liquidacionGuardada, setLiquidacionGuardada] = useState<SueldosLiquidacion | null>(null);
   const [guardandoLiquidacion, setGuardandoLiquidacion] = useState(false);
 
@@ -49,6 +50,7 @@ export function LiquidacionAdministrativosSub() {
     setResultado(null);
     setAviso('');
     setPeriodoCalculado('');
+    setLegajoCalculado('');
     setLiquidacionGuardada(null);
     try {
       const anioMes = anio + '-' + mes;
@@ -102,6 +104,7 @@ export function LiquidacionAdministrativosSub() {
       if (!calc) { setAviso('No se pudo calcular (revisá la fecha de alta del legajo).'); return; }
       setResultado(calc);
       setPeriodoCalculado(anioMes);
+      setLegajoCalculado(legajoId);
       try {
         const existente = await pb.collection('sueldos_liquidaciones').getFirstListItem<SueldosLiquidacion>(
           pb.filter('legajo = {:l} && periodo = {:p}', { l: legajoId, p: anioMes })
@@ -118,11 +121,11 @@ export function LiquidacionAdministrativosSub() {
   }
 
   async function guardarLiquidacion() {
-    if (!resultado || !periodoCalculado) return;
+    if (!resultado || !periodoCalculado || !legajoCalculado) return;
     setGuardandoLiquidacion(true);
     try {
       const datos = {
-        legajo: legajoId,
+        legajo: legajoCalculado,
         tipo: 'administrativo' as const,
         periodo: periodoCalculado,
         bruto: resultado.bruto,
