@@ -111,6 +111,7 @@ export function PlanillaChoferesPage() {
   const [editingTramo, setEditingTramo] = useState<Tramo | null>(null);
   const [verificando, setVerificando] = useState(false);
   const [cruceSatelital, setCruceSatelital] = useState<CruceUnidad[] | null>(null);
+  const [rangoCargado, setRangoCargado] = useState<{ desde: string; hasta: string } | null>(null);
   const [rendicionesGuardadas, setRendicionesGuardadas] = useState<RendicionChofer[]>([]);
   const [guardandoRendicion, setGuardandoRendicion] = useState(false);
   const [detalleRendicion, setDetalleRendicion] = useState<RendicionChofer | null>(null);
@@ -320,6 +321,7 @@ export function PlanillaChoferesPage() {
     if (mi !== tramosReq.current) return;
     const todos = [...items, ...pendientesLocales()].sort(cmpTramos);
     setTramos(todos);
+    setRangoCargado({ desde, hasta });
     await ensureTarifasFor([...new Set(todos.map((t) => t.mes).filter(Boolean))]);
     if (mi === tramosReq.current) setCargando(false);
   }
@@ -426,6 +428,10 @@ export function PlanillaChoferesPage() {
 
   async function guardarRendicion() {
     if (!choferId || tramos.length === 0) { toast('No hay tramos para guardar en esta rendición.', 'warn'); return; }
+    if (!rangoCargado || rangoCargado.desde !== desde || rangoCargado.hasta !== hasta) {
+      toast('Los tramos en pantalla no corresponden al rango de fechas actual: volvé a tocar "Buscar" antes de guardar.', 'warn');
+      return;
+    }
     setGuardandoRendicion(true);
     try {
       let existente: RendicionChofer | null = null;
@@ -702,7 +708,7 @@ export function PlanillaChoferesPage() {
           <button onClick={() => { loadTramos(); loadValesDisponibles(); }} disabled={cargando}>{cargando ? 'Buscando…' : 'Buscar'}</button>
           <button className="secondary" onClick={() => { setEditingTramo(null); setModalOpen(true); }}>+ Nuevo tramo</button>
           <button className="secondary" onClick={exportExcel}>Exportar Excel</button>
-          <button className="secondary" onClick={guardarRendicion} disabled={guardandoRendicion || !choferId || tramos.length === 0}>
+          <button className="secondary" onClick={guardarRendicion} disabled={guardandoRendicion || !choferId || tramos.length === 0 || !rangoCargado || rangoCargado.desde !== desde || rangoCargado.hasta !== hasta}>
             {guardandoRendicion ? 'Guardando…' : 'Guardar rendición'}
           </button>
           <button className="secondary" onClick={() => window.print()}>Imprimir</button>
@@ -970,6 +976,9 @@ export function PlanillaChoferesPage() {
 }
 
 function DetalleRendicion({ d }: { d: RendicionDetalle }) {
+  if (!d?.summary || !d?.tramos || !d?.vales) {
+    return <div className="empty">Sin detalle disponible.</div>;
+  }
   return (
     <>
       <div className="summary-grid summary-grid-compact" style={{ marginBottom: 14 }}>
