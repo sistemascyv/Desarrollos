@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
@@ -88,6 +89,7 @@ export function PersonalPage() {
 function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { empresas: FichadasEmpresa[]; horarios: FichadasHorario[]; legajos: FichadasLegajo[]; categorias: FichadasCategoria[]; onChanged: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const [nroLegajo, setNroLegajo] = useState('');
   const [nombre, setNombre] = useState('');
   const [empresa, setEmpresa] = useState(empresas[0]?.id || '');
@@ -486,7 +488,7 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
             {lista.map((l) => (
               <tr key={l.id} className={!l.estado ? 'inactivo' : ''}>
                 <td>{l.nro_legajo}</td>
-                <td className="admin-name">{l.nombre}</td>
+                <td className="admin-name"><a className="link" onClick={() => navigate(`/rrhh/personal/${l.id}`)}>{l.nombre}</a></td>
                 <td>{empresas.find((a) => a.id === l.empresa)?.nombre || 'Sin área'}</td>
                 {conHorario && (
                   <td>{(() => { const h = horarios.find((x) => x.id === l.horario); return h ? resumenHorario(h) : 'Sin horario'; })()}</td>
