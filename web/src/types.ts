@@ -401,6 +401,19 @@ export interface SueldosLiquidacion extends BaseRecord {
   expand?: { legajo?: FichadasLegajo };
 }
 
+export interface RendicionChofer extends BaseRecord {
+  chofer: string;
+  periodo_desde: string; // "YYYY-MM-DD"
+  periodo_hasta: string; // "YYYY-MM-DD"
+  total_a_liquidar: number;
+  // { choferNombre, tramos, vales, summary, generadoPor } -- ver RendicionDetalle
+  // en PlanillaChoferesPage.tsx. Mismo patrón que SueldosLiquidacion.detalle /
+  // ReporteArchivo.datos: json sin tipar, se castea al tipo real donde se lee.
+  detalle: unknown;
+  guardado_por?: string;
+  expand?: { chofer?: Chofer };
+}
+
 export interface ModuleDef {
   id: string;
   label: string;
