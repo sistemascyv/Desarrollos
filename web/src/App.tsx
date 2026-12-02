@@ -42,6 +42,9 @@ const FichadasPage = lazy(() =>
 const PersonalPage = lazy(() =>
   import('./pages/personal/PersonalPage').then((m) => ({ default: m.PersonalPage }))
 );
+const PerfilEmpleadoPage = lazy(() =>
+  import('./pages/personal/PerfilEmpleadoPage').then((m) => ({ default: m.PerfilEmpleadoPage }))
+);
 const SueldosPage = lazy(() =>
   import('./pages/sueldos/SueldosPage').then((m) => ({ default: m.SueldosPage }))
 );
@@ -182,6 +185,14 @@ function App() {
           element={
             <RequireModule moduleId="personal">
               <PersonalPage />
+            </RequireModule>
+          }
+        />
+        <Route
+          path="/rrhh/personal/:legajoId"
+          element={
+            <RequireModule moduleId="personal">
+              <PerfilEmpleadoPage />
             </RequireModule>
           }
         />
