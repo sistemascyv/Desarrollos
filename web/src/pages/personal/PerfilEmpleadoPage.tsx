@@ -69,7 +69,7 @@ export function PerfilEmpleadoPage() {
         setEsChofer(!!chofer);
 
         if (!chofer) {
-          const desde = isoDate(new Date(Date.now() - 60 * 24 * 60 * 60 * 1000));
+          const desde = isoDate(new Date(Date.now() - 15 * 24 * 60 * 60 * 1000));
           const marcas = await pb.collection('fichadas_marcas').getFullList<FichadasMarca>({
             filter: pb.filter('legajo = {:l} && fecha >= {:d}', { l: legajoId, d: desde }),
             sort: '-fecha,-hora',
@@ -188,7 +188,7 @@ export function PerfilEmpleadoPage() {
 
         {!esChofer && (
           <>
-            <h3 style={{ fontSize: 13, color: 'var(--accent)', marginTop: 18 }}>Últimas fichadas (últimos 60 días)</h3>
+            <h3 style={{ fontSize: 13, color: 'var(--accent)', marginTop: 18 }}>Últimas fichadas (últimos 15 días)</h3>
             <div className="table-wrap" style={{ maxHeight: 260 }}>
               <table>
                 <thead><tr><th>Fecha</th><th>Hora</th><th>Reloj / Depósito</th></tr></thead>
@@ -200,7 +200,7 @@ export function PerfilEmpleadoPage() {
                       <td>{f.reloj || f.deposito || '—'}</td>
                     </tr>
                   ))}
-                  {!fichadas.length && <tr><td className="empty" colSpan={3}>Sin fichadas registradas en los últimos 60 días.</td></tr>}
+                  {!fichadas.length && <tr><td className="empty" colSpan={3}>Sin fichadas registradas en los últimos 15 días.</td></tr>}
                 </tbody>
               </table>
             </div>
