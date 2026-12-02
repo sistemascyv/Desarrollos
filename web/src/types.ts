@@ -385,6 +385,22 @@ export interface SueldosBasicoHistorial extends BaseRecord {
   vigencia_hasta?: string; // "YYYY-MM-DD", vacío = tramo vigente actual
 }
 
+export interface SueldosLiquidacion extends BaseRecord {
+  legajo: string;
+  tipo: 'administrativo' | 'chofer';
+  periodo: string; // "YYYY-MM"
+  bruto: number;
+  total_descuentos: number;
+  neto: number;
+  // LiquidacionSueldoMensual (motor.ts) si tipo="administrativo", o
+  // ResultadoLiquidacionChofer (LiquidacionChoferesSub.tsx) si tipo="chofer"
+  // -- mismo patrón que ReporteArchivo.datos, se castea al tipo real donde
+  // se lee, según el campo "tipo".
+  detalle: unknown;
+  calculado_por?: string;
+  expand?: { legajo?: FichadasLegajo };
+}
+
 export interface ModuleDef {
   id: string;
   label: string;

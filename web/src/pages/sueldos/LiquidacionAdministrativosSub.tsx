@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
-import { NOMBRES_MESES } from '../../lib/format';
+import { NOMBRES_MESES, fechaHora } from '../../lib/format';
 import { procesarPeriodo, calcularLiquidacionSueldoMensual, basicoVigente, type LiquidacionSueldoMensual } from '../fichadas/motor';
-import type { Chofer, FichadasEmpresa, FichadasFeriado, FichadasLegajo, FichadasMarca, FichadasNovedad, FichadasVacacion, HistorialLegajo, SueldosBasicoHistorial, SueldosTarifaViaje } from '../../types';
+import type { Chofer, FichadasEmpresa, FichadasFeriado, FichadasLegajo, FichadasMarca, FichadasNovedad, FichadasVacacion, HistorialLegajo, SueldosBasicoHistorial, SueldosLiquidacion, SueldosTarifaViaje } from '../../types';
 
 const NOMBRE_TARIFA_COMIDA = 'Viaticos 4.1.12 - Comida (por dia trabajado)';
 const NOMBRE_TARIFA_ESPECIAL = 'Viaticos 4.1.13 - Especial (por dia trabajado)';
@@ -23,6 +23,9 @@ export function LiquidacionAdministrativosSub() {
   const [calculando, setCalculando] = useState(false);
   const [resultado, setResultado] = useState<LiquidacionSueldoMensual | null>(null);
   const [aviso, setAviso] = useState('');
+  const [periodoCalculado, setPeriodoCalculado] = useState('');
+  const [liquidacionGuardada, setLiquidacionGuardada] = useState<SueldosLiquidacion | null>(null);
+  const [guardandoLiquidacion, setGuardandoLiquidacion] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -45,6 +48,8 @@ export function LiquidacionAdministrativosSub() {
     setCalculando(true);
     setResultado(null);
     setAviso('');
+    setPeriodoCalculado('');
+    setLiquidacionGuardada(null);
     try {
       const anioMes = anio + '-' + mes;
       const legajo = legajos.find((l) => l.id === legajoId);
@@ -96,10 +101,44 @@ export function LiquidacionAdministrativosSub() {
       });
       if (!calc) { setAviso('No se pudo calcular (revisá la fecha de alta del legajo).'); return; }
       setResultado(calc);
+      setPeriodoCalculado(anioMes);
+      try {
+        const existente = await pb.collection('sueldos_liquidaciones').getFirstListItem<SueldosLiquidacion>(
+          pb.filter('legajo = {:l} && periodo = {:p}', { l: legajoId, p: anioMes })
+        );
+        setLiquidacionGuardada(existente);
+      } catch {
+        setLiquidacionGuardada(null);
+      }
     } catch (e) {
       toast('No se pudo calcular la liquidación: ' + (e instanceof Error ? e.message : ''), 'err');
     } finally {
       setCalculando(false);
+    }
+  }
+
+  async function guardarLiquidacion() {
+    if (!resultado || !periodoCalculado) return;
+    setGuardandoLiquidacion(true);
+    try {
+      const datos = {
+        legajo: legajoId,
+        tipo: 'administrativo' as const,
+        periodo: periodoCalculado,
+        bruto: resultado.bruto,
+        total_descuentos: resultado.totalDescuentos,
+        neto: resultado.neto,
+        detalle: resultado,
+      };
+      const guardada = liquidacionGuardada
+        ? await pb.collection('sueldos_liquidaciones').update<SueldosLiquidacion>(liquidacionGuardada.id, datos)
+        : await pb.collection('sueldos_liquidaciones').create<SueldosLiquidacion>(datos);
+      setLiquidacionGuardada(guardada);
+      toast('Liquidación guardada en el historial.', 'ok');
+    } catch (e) {
+      toast('No se pudo guardar la liquidación: ' + (e instanceof Error ? e.message : ''), 'err');
+    } finally {
+      setGuardandoLiquidacion(false);
     }
   }
 
@@ -136,6 +175,17 @@ export function LiquidacionAdministrativosSub() {
             <div className="stat"><div className="lbl">Total exento (viáticos)</div><div className="val">{resultado.montoViaticos.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Total descuentos</div><div className="val">{resultado.totalDescuentos.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Total neto</div><div className="val">{resultado.neto.toLocaleString('es-AR')}</div></div>
+          </div>
+
+          {liquidacionGuardada && (
+            <div className="hint" style={{ marginBottom: 10 }}>
+              Ya hay una liquidación guardada para este período (actualizada el {fechaHora(liquidacionGuardada.updated)}).
+            </div>
+          )}
+          <div className="row" style={{ marginBottom: 10 }}>
+            <button onClick={guardarLiquidacion} disabled={guardandoLiquidacion}>
+              {guardandoLiquidacion ? 'Guardando…' : liquidacionGuardada ? 'Actualizar liquidación guardada' : 'Guardar liquidación'}
+            </button>
           </div>
 
           <div className="hint" style={{ marginBottom: 6 }}>Días trabajados del mes: {resultado.diasTrabajados}</div>
