@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
-import { NOMBRES_MESES } from '../../lib/format';
+import { NOMBRES_MESES, fechaHora } from '../../lib/format';
 import { basicoVigente } from '../fichadas/motor';
-import type { Chofer, Tramo, SueldosBasicoHistorial, SueldosTarifaViaje, FichadasFeriado } from '../../types';
+import type { Chofer, Tramo, SueldosBasicoHistorial, SueldosTarifaViaje, FichadasFeriado, SueldosLiquidacion } from '../../types';
 
 const NOMBRE_TARIFA_KM = 'Kilometros recorridos (por km)';
 const NOMBRE_TARIFA_KM120 = 'Kilometros zona 1,20 (por km)';
@@ -13,14 +13,14 @@ const NOMBRE_TARIFA_CRUCE = 'Cruce de frontera (por cada cruce)';
 const NOMBRE_TARIFA_AGUAS = 'Aguas y Gaseosas (FALTA CONFIRMAR VALOR)';
 const NOMBRE_TARIFA_FERIADOS = 'Feriados (FALTA CONFIRMAR VALOR)';
 
-interface ItemVariable {
+export interface ItemVariable {
   concepto: string;
   cantidad: number;
   tarifa: number | null; // null = tarifa no encontrada por nombre
   monto: number;
 }
 
-interface Resultado {
+export interface ResultadoLiquidacionChofer {
   basico: number;
   categoriaNombre: string;
   items: ItemVariable[];
@@ -40,8 +40,12 @@ export function LiquidacionChoferesSub() {
   const [anio, setAnio] = useState(String(now.current.getFullYear()));
   const [mes, setMes] = useState(String(now.current.getMonth() + 1).padStart(2, '0'));
   const [calculando, setCalculando] = useState(false);
-  const [resultado, setResultado] = useState<Resultado | null>(null);
+  const [resultado, setResultado] = useState<ResultadoLiquidacionChofer | null>(null);
   const [aviso, setAviso] = useState('');
+  const [periodoCalculado, setPeriodoCalculado] = useState('');
+  const [legajoIdCalculado, setLegajoIdCalculado] = useState('');
+  const [liquidacionGuardada, setLiquidacionGuardada] = useState<SueldosLiquidacion | null>(null);
+  const [guardandoLiquidacion, setGuardandoLiquidacion] = useState(false);
 
   useEffect(() => {
     pb.collection('choferes').getFullList<Chofer>({ filter: 'activo = true', sort: 'nombre' })
@@ -55,6 +59,9 @@ export function LiquidacionChoferesSub() {
     setCalculando(true);
     setResultado(null);
     setAviso('');
+    setPeriodoCalculado('');
+    setLegajoIdCalculado('');
+    setLiquidacionGuardada(null);
     try {
       const mesStr = anio + '-' + mes;
       const chofer = await pb.collection('choferes').getOne<Chofer>(choferId, { expand: 'legajo,legajo.categoria' });
@@ -123,10 +130,45 @@ export function LiquidacionChoferesSub() {
       const neto = bruto - totalDescuentos;
 
       setResultado({ basico, categoriaNombre: categoria.nombre, items, cydManual, variable, bruto, descuentos, totalDescuentos, neto });
+      setPeriodoCalculado(mesStr);
+      setLegajoIdCalculado(legajo.id);
+      try {
+        const existente = await pb.collection('sueldos_liquidaciones').getFirstListItem<SueldosLiquidacion>(
+          pb.filter('legajo = {:l} && periodo = {:p}', { l: legajo.id, p: mesStr })
+        );
+        setLiquidacionGuardada(existente);
+      } catch {
+        setLiquidacionGuardada(null);
+      }
     } catch (e) {
       toast('No se pudo calcular la liquidación: ' + (e instanceof Error ? e.message : ''), 'err');
     } finally {
       setCalculando(false);
+    }
+  }
+
+  async function guardarLiquidacion() {
+    if (!resultado || !periodoCalculado || !legajoIdCalculado) return;
+    setGuardandoLiquidacion(true);
+    try {
+      const datos = {
+        legajo: legajoIdCalculado,
+        tipo: 'chofer' as const,
+        periodo: periodoCalculado,
+        bruto: resultado.bruto,
+        total_descuentos: resultado.totalDescuentos,
+        neto: resultado.neto,
+        detalle: resultado,
+      };
+      const guardada = liquidacionGuardada
+        ? await pb.collection('sueldos_liquidaciones').update<SueldosLiquidacion>(liquidacionGuardada.id, datos)
+        : await pb.collection('sueldos_liquidaciones').create<SueldosLiquidacion>(datos);
+      setLiquidacionGuardada(guardada);
+      toast('Liquidación guardada en el historial.', 'ok');
+    } catch (e) {
+      toast('No se pudo guardar la liquidación: ' + (e instanceof Error ? e.message : ''), 'err');
+    } finally {
+      setGuardandoLiquidacion(false);
     }
   }
 
@@ -166,6 +208,17 @@ export function LiquidacionChoferesSub() {
             <div className="stat"><div className="lbl">Variable</div><div className="val">{resultado.variable.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Bruto</div><div className="val">{resultado.bruto.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Neto</div><div className="val">{resultado.neto.toLocaleString('es-AR')}</div></div>
+          </div>
+
+          {liquidacionGuardada && (
+            <div className="hint" style={{ marginBottom: 10 }}>
+              Ya hay una liquidación guardada para este período (actualizada el {fechaHora(liquidacionGuardada.updated)}).
+            </div>
+          )}
+          <div className="row" style={{ marginBottom: 10 }}>
+            <button onClick={guardarLiquidacion} disabled={guardandoLiquidacion}>
+              {guardandoLiquidacion ? 'Guardando…' : liquidacionGuardada ? 'Actualizar liquidación guardada' : 'Guardar liquidación'}
+            </button>
           </div>
 
           <h3 style={{ fontSize: 13, color: 'var(--accent)' }}>Variable del mes</h3>
