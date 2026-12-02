@@ -5,8 +5,8 @@ import { amendQueuedCreate, esErrorDeRed, getQueue, mensajeDeError, queueOp, rem
 import { useAuth } from '../../lib/AuthContext';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
-import type { Chofer, Cliente, PeriodoCerrado, Ruta, Tarifa, Tramo, Vehiculo, ValeCaja } from '../../types';
-import { money, monthLabel, NOMBRES_MESES, isoDate, uid, fechaSola } from '../../lib/format';
+import type { Chofer, Cliente, PeriodoCerrado, RendicionChofer, Ruta, Tarifa, Tramo, Vehiculo, ValeCaja } from '../../types';
+import { money, monthLabel, NOMBRES_MESES, isoDate, uid, fechaSola, fechaHora } from '../../lib/format';
 import { TramoModal } from './TramoModal';
 
 const DETAIL_FIELDS: [keyof Tramo, string, boolean][] = [
@@ -49,6 +49,35 @@ interface CruceUnidad {
   kmSatelital: number | null; // null = sin dato del satelital para esta unidad
 }
 
+interface RendicionChoferVale {
+  numero: number;
+  fecha: string;
+  importe: number;
+  observacion: string;
+}
+
+interface RendicionSummary {
+  totalVales: number;
+  totalKmAlargue: number;
+  totalGastos: number;
+  totalPermanencia: number;
+  saldo: number;
+  montoAlargue: number;
+  viaticos: number;
+  avisoAlargue: string;
+  avisoViaticos: string;
+  incompleto: boolean;
+  totalALiquidar: number;
+}
+
+interface RendicionDetalle {
+  choferNombre: string;
+  tramos: Tramo[];
+  vales: RendicionChoferVale[];
+  summary: RendicionSummary;
+  generadoPor: string;
+}
+
 export function PlanillaChoferesPage() {
   const toast = useToast();
   const confirm = useConfirm();
@@ -82,6 +111,8 @@ export function PlanillaChoferesPage() {
   const [editingTramo, setEditingTramo] = useState<Tramo | null>(null);
   const [verificando, setVerificando] = useState(false);
   const [cruceSatelital, setCruceSatelital] = useState<CruceUnidad[] | null>(null);
+  const [rendicionesGuardadas, setRendicionesGuardadas] = useState<RendicionChofer[]>([]);
+  const [guardandoRendicion, setGuardandoRendicion] = useState(false);
 
   // Cada búsqueda lleva un número: si el usuario cambia de chofer/mes mientras
   // la anterior sigue en vuelo, la respuesta vieja se descarta en vez de pisar
@@ -104,7 +135,7 @@ export function PlanillaChoferesPage() {
   }, [selMes]);
 
   useEffect(() => {
-    if (choferId) { loadTramos(); loadValesDisponibles(); }
+    if (choferId) { loadTramos(); loadValesDisponibles(); loadRendiciones(); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choferId]);
 
@@ -379,6 +410,72 @@ export function PlanillaChoferesPage() {
     }
   }
 
+  async function loadRendiciones() {
+    if (!choferId) { setRendicionesGuardadas([]); return; }
+    try {
+      const items = await pb.collection('rendiciones_choferes').getFullList<RendicionChofer>({
+        filter: pb.filter('chofer = {:c}', { c: choferId }),
+        sort: '-periodo_desde',
+      });
+      setRendicionesGuardadas(items);
+    } catch (e) {
+      toast('No se pudieron cargar las rendiciones guardadas: ' + mensajeDeError(e), 'err');
+    }
+  }
+
+  async function guardarRendicion() {
+    if (!choferId || tramos.length === 0) { toast('No hay tramos para guardar en esta rendición.', 'warn'); return; }
+    setGuardandoRendicion(true);
+    try {
+      let existente: RendicionChofer | null = null;
+      try {
+        existente = await pb.collection('rendiciones_choferes').getFirstListItem<RendicionChofer>(
+          pb.filter('chofer = {:c} && periodo_desde = {:d} && periodo_hasta = {:h}', { c: choferId, d: desde, h: hasta })
+        );
+      } catch {
+        existente = null;
+      }
+      if (existente) {
+        const detalleExistente = existente.detalle as { generadoPor?: string } | null;
+        const ok = await confirm(
+          `Ya hay una rendición guardada para este chofer en este período (guardada el ${fechaHora(existente.updated)}` +
+            `${detalleExistente?.generadoPor ? ` por ${detalleExistente.generadoPor}` : ''}, total ${money(existente.total_a_liquidar)}). ` +
+            `¿Reemplazarla con esta nueva versión?`,
+          'Reemplazar rendición',
+        );
+        if (!ok) return;
+      }
+      const valesUsados = valesDisponibles.filter((v) => valesTildados.has(v.id));
+      const generadoPor = usuario?.nombre || usuario?.username || '';
+      const detalle: RendicionDetalle = {
+        choferNombre,
+        tramos,
+        vales: valesUsados.map((v) => ({ numero: v.numero, fecha: v.fecha, importe: v.importe, observacion: v.observacion1 || '' })),
+        summary,
+        generadoPor,
+      };
+      const datos = {
+        chofer: choferId,
+        periodo_desde: desde,
+        periodo_hasta: hasta,
+        total_a_liquidar: summary.totalALiquidar,
+        guardado_por: generadoPor,
+        detalle,
+      };
+      if (existente) {
+        await pb.collection('rendiciones_choferes').update(existente.id, datos);
+      } else {
+        await pb.collection('rendiciones_choferes').create(datos);
+      }
+      toast('Rendición guardada.', 'ok');
+      await loadRendiciones();
+    } catch (e) {
+      toast('No se pudo guardar la rendición: ' + mensajeDeError(e), 'err');
+    } finally {
+      setGuardandoRendicion(false);
+    }
+  }
+
   function toggleExpand(id: string) {
     setExpanded((cur) => {
       const next = new Set(cur);
@@ -604,6 +701,9 @@ export function PlanillaChoferesPage() {
           <button onClick={() => { loadTramos(); loadValesDisponibles(); }} disabled={cargando}>{cargando ? 'Buscando…' : 'Buscar'}</button>
           <button className="secondary" onClick={() => { setEditingTramo(null); setModalOpen(true); }}>+ Nuevo tramo</button>
           <button className="secondary" onClick={exportExcel}>Exportar Excel</button>
+          <button className="secondary" onClick={guardarRendicion} disabled={guardandoRendicion || !choferId || tramos.length === 0}>
+            {guardandoRendicion ? 'Guardando…' : 'Guardar rendición'}
+          </button>
           <button className="secondary" onClick={() => window.print()}>Imprimir</button>
           <button className="secondary" onClick={verificarSatelital} disabled={verificando || !choferId || !desde || !hasta}>
             {verificando ? 'Verificando…' : 'Verificar con satelital'}
