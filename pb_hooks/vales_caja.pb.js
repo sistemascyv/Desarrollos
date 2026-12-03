@@ -51,6 +51,16 @@ routerAdd("POST", "/api/vales-caja/:id/usar", (c) => {
   record.set("periodo_desde", body.desde || "");
   record.set("periodo_hasta", body.hasta || "");
   dao.saveRecord(record);
+  try {
+    const coleccionHistorial = dao.findCollectionByNameOrId("vales_caja_historial");
+    dao.saveRecord(new Record(coleccionHistorial, {
+      vale: id,
+      accion: "usar",
+      periodo_desde: body.desde || "",
+      periodo_hasta: body.hasta || "",
+      usuario: auth.get("nombre") || auth.get("username") || auth.id,
+    }));
+  } catch (histErr) { /* no bloqueamos la respuesta si falla el historial */ }
   return c.json(200, { usado: true });
 });
 
@@ -78,5 +88,15 @@ routerAdd("POST", "/api/vales-caja/:id/liberar", (c) => {
   record.set("periodo_desde", "");
   record.set("periodo_hasta", "");
   dao.saveRecord(record);
+  try {
+    const coleccionHistorial = dao.findCollectionByNameOrId("vales_caja_historial");
+    dao.saveRecord(new Record(coleccionHistorial, {
+      vale: id,
+      accion: "liberar",
+      periodo_desde: "",
+      periodo_hasta: "",
+      usuario: auth.get("nombre") || auth.get("username") || auth.id,
+    }));
+  } catch (histErr) { /* no bloqueamos la respuesta si falla el historial */ }
   return c.json(200, { usado: false });
 });
