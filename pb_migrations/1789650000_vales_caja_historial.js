@@ -22,7 +22,7 @@ migrate((db) => {
         "system": false, "id": "vch0vale0001", "name": "vale", "type": "relation",
         "required": true, "presentable": true, "unique": false,
         "options": {
-          "collectionId": "valcaja0001reg", "cascadeDelete": false,
+          "collectionId": "valcaja0001reg", "cascadeDelete": true,
           "minSelect": null, "maxSelect": 1, "displayFields": ["numero"]
         }
       },
@@ -48,8 +48,8 @@ migrate((db) => {
       }
     ],
     "indexes": [],
-    "listRule": "@request.auth.id != \"\" && (@request.auth.rol = \"admin\" || @request.auth.modulos ~ \"vale_caja\" || @request.auth.modulos ~ \"planilla_choferes\")",
-    "viewRule": "@request.auth.id != \"\" && (@request.auth.rol = \"admin\" || @request.auth.modulos ~ \"vale_caja\" || @request.auth.modulos ~ \"planilla_choferes\")",
+    "listRule": "@request.auth.id != \"\" && (@request.auth.rol = \"admin\" || @request.auth.modulos ~ \"planilla_choferes\" || (@request.auth.modulos ~ \"vale_caja\" && vale.sucursal = @request.auth.sucursal))",
+    "viewRule": "@request.auth.id != \"\" && (@request.auth.rol = \"admin\" || @request.auth.modulos ~ \"planilla_choferes\" || (@request.auth.modulos ~ \"vale_caja\" && vale.sucursal = @request.auth.sucursal))",
     "createRule": null,
     "updateRule": null,
     "deleteRule": null,
