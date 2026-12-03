@@ -414,6 +414,15 @@ export interface RendicionChofer extends BaseRecord {
   expand?: { chofer?: Chofer };
 }
 
+export interface ValeCajaHistorial extends BaseRecord {
+  vale: string; // id del vale (relation a vales_caja)
+  accion: 'usar' | 'liberar';
+  periodo_desde?: string; // "YYYY-MM-DD" -- solo presente cuando accion="usar"
+  periodo_hasta?: string;
+  usuario?: string;
+  expand?: { vale?: ValeCaja };
+}
+
 export interface ModuleDef {
   id: string;
   label: string;
