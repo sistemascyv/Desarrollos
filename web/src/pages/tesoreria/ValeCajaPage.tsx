@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { ClientResponseError } from 'pocketbase';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
-import { isoDate, fechaSola } from '../../lib/format';
+import { isoDate, fechaSola, fechaHora } from '../../lib/format';
 import { useAuth } from '../../lib/AuthContext';
 import { useConfirm } from '../../lib/ConfirmContext';
-import type { Chofer, ValeCaja } from '../../types';
+import type { Chofer, ValeCaja, ValeCajaHistorial } from '../../types';
 import { MembreteImpreso } from '../../components/MembreteImpreso';
 
 type ValeConChofer = ValeCaja & { expand?: { chofer?: Chofer } };
@@ -84,6 +84,9 @@ export function ValeCajaPage() {
   const [guardando, setGuardando] = useState(false);
   const [ultimoCreado, setUltimoCreado] = useState<ValeConChofer | null>(null);
   const [paraImprimir, setParaImprimir] = useState<ValeConChofer | null>(null);
+  const [valeHistorialAbierto, setValeHistorialAbierto] = useState<ValeConChofer | null>(null);
+  const [eventosHistorial, setEventosHistorial] = useState<ValeCajaHistorial[]>([]);
+  const [cargandoEventos, setCargandoEventos] = useState(false);
 
   function imprimir(v: ValeConChofer) {
     setParaImprimir(v);
@@ -117,6 +120,22 @@ export function ValeCajaPage() {
       setHistorial(items.items);
     } catch (e) {
       toast('No se pudo cargar el historial: ' + (e instanceof Error ? e.message : ''), 'err');
+    }
+  }
+
+  async function verHistorialDeUso(v: ValeConChofer) {
+    setValeHistorialAbierto(v);
+    setCargandoEventos(true);
+    try {
+      const items = await pb.collection('vales_caja_historial').getFullList<ValeCajaHistorial>({
+        filter: pb.filter('vale = {:v}', { v: v.id }), sort: '-created',
+      });
+      setEventosHistorial(items);
+    } catch (e) {
+      toast('No se pudo cargar el historial de uso: ' + (e instanceof Error ? e.message : ''), 'err');
+      setEventosHistorial([]);
+    } finally {
+      setCargandoEventos(false);
     }
   }
 
@@ -273,6 +292,8 @@ export function ValeCajaPage() {
                     {' '}
                     {v.usado && <button className="small secondary" onClick={() => liberar(v.id)}>Liberar</button>}
                     {' '}
+                    <button className="small secondary" onClick={() => verHistorialDeUso(v)}>Ver historial</button>
+                    {' '}
                     {isAdmin && <button className="small danger" onClick={() => eliminar(v.id, v.numero)}>Eliminar</button>}
                   </td>
                 </tr>
@@ -286,6 +307,41 @@ export function ValeCajaPage() {
         <div id="vale-imprimible">
           <CopiaVale v={paraImprimir} etiqueta="ORIGINAL" />
           <CopiaVale v={paraImprimir} etiqueta="DUPLICADO" />
+        </div>
+      )}
+      {valeHistorialAbierto && (
+        <div className="modal-bg" onClick={() => setValeHistorialAbierto(null)}>
+          <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 10px' }}>Historial de uso — Vale N° {valeHistorialAbierto.numero}</h3>
+            {cargandoEventos ? (
+              <div className="hint">Cargando...</div>
+            ) : eventosHistorial.length === 0 ? (
+              <div className="empty">Sin uso registrado todavía.</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Acción</th><th>Fecha y hora</th><th>Usuario</th><th>Rango asignado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {eventosHistorial.map((ev) => (
+                      <tr key={ev.id}>
+                        <td>{ev.accion === 'usar' ? 'Usado' : 'Liberado'}</td>
+                        <td>{fechaHora(ev.created)}</td>
+                        <td>{ev.usuario || '—'}</td>
+                        <td>{ev.accion === 'usar' ? `${fechaSola(ev.periodo_desde)} a ${fechaSola(ev.periodo_hasta)}` : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+              <button className="secondary" onClick={() => setValeHistorialAbierto(null)}>Cerrar</button>
+            </div>
+          </div>
         </div>
       )}
     </main>
