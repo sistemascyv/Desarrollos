@@ -468,7 +468,7 @@ export interface TarifaBotAjuste extends BaseRecord {
   basicas?: Record<string, SucursalTarifaAjuste>;
   error?: string;
   ejecutado_por?: string;
-  entorno?: 'test' | 'produccion' | '';
+  entorno?: 'test' | 'produccion' | 'manual' | '';
 }
 
 export interface CuadroTarifarioFila extends BaseRecord {

@@ -207,6 +207,8 @@ export function BotTarifasPage() {
                           <span className="badge" style={{ color: 'var(--ok)', borderColor: 'var(--ok)' }}>Producción</span>
                         ) : h.entorno === 'test' ? (
                           <span className="badge" style={{ color: 'var(--warn)', borderColor: 'var(--warn)' }}>Test</span>
+                        ) : h.entorno === 'manual' ? (
+                          <span className="badge" style={{ color: 'var(--muted)', borderColor: 'var(--muted)' }}>A mano</span>
                         ) : (
                           '—'
                         )}
