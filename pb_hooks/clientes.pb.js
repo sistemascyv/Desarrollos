@@ -74,7 +74,7 @@ routerAdd("GET", "/api/clientes/arca/:cuit", (c) => {
   // con HTTP != 200 en este webservice -- no hace falta parsear el fault
   // en detalle, cualquier respuesta sin razonSocial se trata como "no
   // encontrado" (el frontend deja completar el nombre a mano).
-  const match = res.statusCode === 200 ? (res.raw || "").match(/<razonSocial>([^<]*)<\/razonSocial>/) : null;
+  const match = res.statusCode === 200 ? (res.raw || "").match(/<(?:\w+:)?razonSocial(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?razonSocial>/) : null;
   if (!match) {
     return c.json(404, { message: "ARCA no tiene datos para ese CUIT." });
   }
