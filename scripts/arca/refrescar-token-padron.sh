@@ -2,8 +2,11 @@
 # Refresca el token/sign de WSAA (ARCA) para el servicio ws_sr_padron_a13
 # y lo deja cacheado en Sistema CyV via POST /api/clientes/arca/refrescar-token.
 # Pensado para correr en el servidor de produccion via systemd timer, cada
-# ~10 horas (el token dura 12hs). Ver
-# docs/superpowers/specs/2026-12-09-cotizador-cuit-arca-design.md.
+# hora (el token dura ~12hs; el `expira` que se cachea usa la fecha real
+# que declara WSAA, no una constante). Si WSAA responde que ya hay un
+# ticket vigente (fault coe.alreadyAuthenticated), el script lo trata como
+# éxito sin reintentar -- por eso correr cada hora es seguro, ver mas abajo.
+# Ver docs/superpowers/specs/2026-12-09-cotizador-cuit-arca-design.md.
 #
 # Variables de entorno requeridas (NUNCA hardcodear ninguna acá):
 #   ARCA_CERT_PATH      -- ruta al certificado .crt del alias "consultaPadron"
@@ -27,12 +30,20 @@
 #
 #   /etc/systemd/system/arca-padron-refresh.timer
 #     [Unit]
-#     Description=Corre arca-padron-refresh cada 10 horas
+#     Description=Corre arca-padron-refresh cada hora
 #     [Timer]
 #     OnBootSec=2min
-#     OnUnitActiveSec=10h
+#     OnUnitActiveSec=1h
 #     [Install]
 #     WantedBy=timers.target
+#
+#   OnUnitActiveSec=1h (en vez de cada ~10hs): el script ahora cachea el
+#   `expira` real que declara WSAA (no una constante estimada), y si corre
+#   mientras el ticket previo sigue vigente, WSAA devuelve el fault
+#   coe.alreadyAuthenticated, que el script trata como no-op exitoso (exit
+#   0, sin pegarle a Sistema CyV). Correr cada hora es inofensivo y
+#   mantiene el cache casi siempre al dia, sin riesgo de la ventana de 503
+#   que había con el cálculo de expira fijo.
 #
 #   /etc/arca-padron-refresh.env -- permisos 600, con las 5 variables de
 #   arriba (ARCA_KEY_PATH apunta a la clave privada real, guardada en el
@@ -90,6 +101,17 @@ HTTP_CODE=$(curl -s -o wsaa_response.xml -w "%{http_code}" -X POST "https://wsaa
   -H 'SOAPAction: ""' \
   --data-binary @soap_request.xml)
 
+# ARCA puede rechazar el login con el fault coe.alreadyAuthenticated
+# cuando el certificado ya tiene un TA vigente para este servicio (algo
+# esperable corriendo cada hora). Ese fault puede venir con HTTP != 200
+# (lo usual para un SOAP fault) o, a veces, con HTTP 200 y un
+# <soap:Fault> en el body en vez de <loginCmsReturn>. Lo detectamos por el
+# código de fault antes de decidir si hubo un error real.
+if grep -q "alreadyAuthenticated" wsaa_response.xml; then
+  echo "WSAA ya tiene un ticket vigente para este certificado, no hace falta refrescarlo."
+  exit 0
+fi
+
 if [ "$HTTP_CODE" != "200" ]; then
   echo "WSAA devolvió HTTP $HTTP_CODE:" >&2
   cat wsaa_response.xml >&2
@@ -97,14 +119,16 @@ if [ "$HTTP_CODE" != "200" ]; then
 fi
 
 python3 -I -c "
-import re, html, json, time
+import re, html, json
+from datetime import datetime
 with open('wsaa_response.xml', encoding='utf-8') as f:
     inner = html.unescape(f.read())
 token = re.search(r'<token>(.*?)</token>', inner, re.S).group(1)
 sign = re.search(r'<sign>(.*?)</sign>', inner, re.S).group(1)
-# El ticket dura ~12hs -- se guarda con margen (11hs) para que el timer
-# (cada 10hs) siempre lo encuentre vigente, nunca justo vencido.
-expira = int(time.time()) + 11 * 3600
+exp_str = re.search(r'<expirationTime>(.*?)</expirationTime>', inner, re.S).group(1)
+# Usamos la expiracion real que declara WSAA (ISO-8601 con offset) en vez
+# de asumir una duracion fija -- el cache queda exacto.
+expira = int(datetime.fromisoformat(exp_str).timestamp())
 with open('payload.json', 'w') as f:
     json.dump({'token': token, 'sign': sign, 'expira': expira}, f)
 "
