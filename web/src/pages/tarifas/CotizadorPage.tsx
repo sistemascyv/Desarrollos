@@ -488,14 +488,19 @@ export function CotizadorPage() {
         </div>
 
         <div className="row" style={{ marginTop: 20, alignItems: 'flex-start', justifyContent: 'space-between' }}>
-          <div>
-            <label><input type="checkbox" checked={seguroActivo} onChange={(e) => setSeguroActivo(e.target.checked)} /> Seguro</label>
-            {' '}
-            <input inputMode="decimal" value={seguroPorcentaje} onChange={(e) => setSeguroPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!seguroActivo} /> %
-            <br />
-            <label><input type="checkbox" checked={cambioZonaActivo} onChange={(e) => setCambioZonaActivo(e.target.checked)} /> Cambio de Zona</label>
-            {' '}
-            <input inputMode="decimal" value={cambioZonaPorcentaje} onChange={(e) => setCambioZonaPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!cambioZonaActivo} /> %
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 140 }}>
+                <input type="checkbox" checked={seguroActivo} onChange={(e) => setSeguroActivo(e.target.checked)} /> Seguro
+              </label>
+              <input inputMode="decimal" value={seguroPorcentaje} onChange={(e) => setSeguroPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!seguroActivo} /> %
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 140 }}>
+                <input type="checkbox" checked={cambioZonaActivo} onChange={(e) => setCambioZonaActivo(e.target.checked)} /> Cambio de Zona
+              </label>
+              <input inputMode="decimal" value={cambioZonaPorcentaje} onChange={(e) => setCambioZonaPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!cambioZonaActivo} /> %
+            </div>
           </div>
 
           {totales && (
