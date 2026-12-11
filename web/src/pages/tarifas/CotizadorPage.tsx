@@ -8,6 +8,8 @@ import { money, isoDate, fechaSola } from '../../lib/format';
 import type { Cliente, Cotizacion, CotizacionItem, CuadroTarifarioFila, CuadroTarifarioMinimos, Sucursal } from '../../types';
 import { claveZona, calcularItem, calcularItemFrioCongelado, calcularTotales, minimoDeSucursal } from './cotizadorMotor';
 import { CATEGORIAS, type CategoriaId } from '../../lib/categoriasTarifario';
+import { esCuitValido } from '../../lib/cuit';
+import { buscarClienteExistentePorCuit, consultarArca } from '../../lib/clientesArca';
 
 const SUCURSALES: { id: Sucursal; label: string }[] = [
   { id: 'cordoba', label: 'Córdoba' },
@@ -103,7 +105,10 @@ export function CotizadorPage() {
   const [pagaEn, setPagaEn] = useState<'origen' | 'destino'>('origen');
   const [cliente, setCliente] = useState('');
   const [clienteEsNuevo, setClienteEsNuevo] = useState(false);
+  const [clienteNuevoCuit, setClienteNuevoCuit] = useState('');
   const [clienteNombreNuevo, setClienteNombreNuevo] = useState('');
+  const [clienteNuevoBuscando, setClienteNuevoBuscando] = useState(false);
+  const [clienteNuevoAviso, setClienteNuevoAviso] = useState('');
   const [solicitadoPor, setSolicitadoPor] = useState('');
   const [telefono, setTelefono] = useState('');
   const [email, setEmail] = useState('');
@@ -140,11 +145,37 @@ export function CotizadorPage() {
   function abrirNueva() {
     setFecha(isoDate(new Date()));
     setTraficoOrigen('san_francisco'); setTraficoDestino('san_francisco'); setPagaEn('origen'); setCategoria('seco');
-    setCliente(''); setClienteEsNuevo(false); setClienteNombreNuevo(''); setSolicitadoPor(''); setTelefono(''); setEmail('');
+    setCliente(''); setClienteEsNuevo(false); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); setSolicitadoPor(''); setTelefono(''); setEmail('');
     setLugarCarga(''); setLugarDescarga(''); setTipoMercaderia(''); setObservacion('');
     setItems([itemVacio()]);
     setSeguroActivo(true); setSeguroPorcentaje('0.7'); setContraReembolso('0'); setTaxiFlet('0');
     setVista('form');
+  }
+
+  async function buscarClienteNuevo() {
+    const limpio = clienteNuevoCuit.trim();
+    setClienteNuevoAviso('');
+    if (!limpio) return;
+    if (!esCuitValido(limpio)) { toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn'); return; }
+    setClienteNuevoBuscando(true);
+    try {
+      const existente = await buscarClienteExistentePorCuit(limpio);
+      if (existente) {
+        setClienteNombreNuevo(existente.nombre);
+        setClienteNuevoAviso('Ya existe un cliente con ese CUIT -- se va a reutilizar ese registro.');
+        return;
+      }
+      const res = await consultarArca(limpio);
+      if (res.estado === 'encontrado') {
+        setClienteNombreNuevo(res.razonSocial);
+      } else if (res.estado === 'no_encontrado') {
+        setClienteNuevoAviso('ARCA no tiene datos para ese CUIT -- completá el nombre a mano.');
+      } else {
+        setClienteNuevoAviso('No se pudo consultar ARCA en este momento -- completá el nombre a mano.');
+      }
+    } finally {
+      setClienteNuevoBuscando(false);
+    }
   }
 
   function actualizarItem(idx: number, campo: keyof ItemForm, valor: string) {
@@ -219,6 +250,19 @@ export function CotizadorPage() {
     setGuardando(true);
     let cot: Cotizacion | null = null;
     try {
+      let clienteIdFinal: string | null = clienteEsNuevo ? null : (cliente || null);
+      if (clienteEsNuevo) {
+        const cuitLimpio = clienteNuevoCuit.trim();
+        if (cuitLimpio && !esCuitValido(cuitLimpio)) {
+          toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn');
+          return;
+        }
+        const existente = cuitLimpio ? await buscarClienteExistentePorCuit(cuitLimpio) : null;
+        clienteIdFinal = existente
+          ? existente.id
+          : (await pb.collection('clientes').create<Cliente>({ nombre: clienteNombreNuevo.trim(), cuit: cuitLimpio, activo: true })).id;
+      }
+
       // El numero correlativo lo asigna el hook del servidor leyendo "el
       // ultimo + 1" -- si dos personas de la misma sucursal guardan en el
       // mismo instante, las dos pueden calcular el mismo numero. El indice
@@ -230,8 +274,8 @@ export function CotizadorPage() {
         try {
           cot = await pb.collection('cotizaciones').create<Cotizacion>({
             fecha, categoria, trafico_origen: traficoOrigen, trafico_destino: traficoDestino, paga_en: pagaEn,
-            cliente: clienteEsNuevo ? null : (cliente || null),
-            cliente_nombre: clienteEsNuevo ? clienteNombreNuevo.trim() : '',
+            cliente: clienteIdFinal,
+            cliente_nombre: '',
             solicitado_por: solicitadoPor.trim(), telefono: telefono.trim(), email: email.trim(),
             lugar_carga: lugarCarga.trim(), lugar_descarga: lugarDescarga.trim(),
             tipo_mercaderia: tipoMercaderia.trim(), observacion: observacion.trim(),
@@ -356,7 +400,20 @@ export function CotizadorPage() {
           <div className="field">
             <label>Cliente</label>
             {clienteEsNuevo ? (
-              <input value={clienteNombreNuevo} onChange={(e) => setClienteNombreNuevo(e.target.value)} placeholder="Nombre del cliente nuevo" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div className="row" style={{ gap: 4 }}>
+                  <input
+                    value={clienteNuevoCuit}
+                    onChange={(e) => setClienteNuevoCuit(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                    onBlur={buscarClienteNuevo}
+                    placeholder="CUIT (sin guiones)"
+                    style={{ width: 130 }}
+                  />
+                  <input value={clienteNombreNuevo} onChange={(e) => setClienteNombreNuevo(e.target.value)} placeholder="Nombre del cliente nuevo" style={{ flex: 1 }} />
+                </div>
+                {clienteNuevoBuscando && <span className="hint">Buscando en ARCA...</span>}
+                {clienteNuevoAviso && <div className="hint" style={{ color: 'var(--warn)' }}>{clienteNuevoAviso}</div>}
+              </div>
             ) : (
               <select value={cliente} onChange={(e) => setCliente(e.target.value)}>
                 <option value="">Seleccione…</option>
@@ -364,7 +421,7 @@ export function CotizadorPage() {
               </select>
             )}
             <label style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 4, fontSize: 11 }}>
-              <input type="checkbox" checked={clienteEsNuevo} onChange={(e) => { setClienteEsNuevo(e.target.checked); setCliente(''); setClienteNombreNuevo(''); }} />
+              <input type="checkbox" checked={clienteEsNuevo} onChange={(e) => { setClienteEsNuevo(e.target.checked); setCliente(''); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); }} />
               {' '}Cliente nuevo (no está en la lista)
             </label>
           </div>

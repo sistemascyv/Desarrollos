@@ -3,7 +3,7 @@ name: Deploy
 on:
   push:
     branches:
-      - claude/cyv-driver-renditions-form-h4l5fu
+      - staging
 
 jobs:
   deploy:

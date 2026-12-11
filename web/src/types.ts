@@ -50,6 +50,7 @@ export interface Vehiculo extends BaseRecord {
 
 export interface Cliente extends BaseRecord {
   nombre: string;
+  cuit?: string;
   activo: boolean;
 }
 
