@@ -24,7 +24,7 @@ export function ClientesTab({ version, onChanged }: { version: number; onChanged
       const existente = await buscarClienteExistentePorCuit(limpio);
       if (existente) {
         setNombre(existente.nombre);
-        setAvisoArca('Ya existe un cliente con ese CUIT -- se va a reutilizar ese registro.');
+        setAvisoArca('Ya existe un cliente con ese CUIT -- no se puede agregar de nuevo.');
         return;
       }
       const res = await consultarArca(limpio);
