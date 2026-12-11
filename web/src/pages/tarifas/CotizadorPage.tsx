@@ -109,6 +109,7 @@ export function CotizadorPage() {
   const [clienteNombreNuevo, setClienteNombreNuevo] = useState('');
   const [clienteNuevoBuscando, setClienteNuevoBuscando] = useState(false);
   const [clienteNuevoAviso, setClienteNuevoAviso] = useState('');
+  const [clienteNuevoCoincide, setClienteNuevoCoincide] = useState(false);
   const [solicitadoPor, setSolicitadoPor] = useState('');
   const [telefono, setTelefono] = useState('');
   const [email, setEmail] = useState('');
@@ -145,7 +146,7 @@ export function CotizadorPage() {
   function abrirNueva() {
     setFecha(isoDate(new Date()));
     setTraficoOrigen('san_francisco'); setTraficoDestino('san_francisco'); setPagaEn('origen'); setCategoria('seco');
-    setCliente(''); setClienteEsNuevo(false); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); setSolicitadoPor(''); setTelefono(''); setEmail('');
+    setCliente(''); setClienteEsNuevo(false); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); setClienteNuevoCoincide(false); setSolicitadoPor(''); setTelefono(''); setEmail('');
     setLugarCarga(''); setLugarDescarga(''); setTipoMercaderia(''); setObservacion('');
     setItems([itemVacio()]);
     setSeguroActivo(true); setSeguroPorcentaje('0.7'); setContraReembolso('0'); setTaxiFlet('0');
@@ -155,6 +156,7 @@ export function CotizadorPage() {
   async function buscarClienteNuevo() {
     const limpio = clienteNuevoCuit.trim();
     setClienteNuevoAviso('');
+    setClienteNuevoCoincide(false);
     if (!limpio) return;
     if (!esCuitValido(limpio)) { toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn'); return; }
     setClienteNuevoBuscando(true);
@@ -162,6 +164,7 @@ export function CotizadorPage() {
       const existente = await buscarClienteExistentePorCuit(limpio);
       if (existente) {
         setClienteNombreNuevo(existente.nombre);
+        setClienteNuevoCoincide(true);
         setClienteNuevoAviso('Ya existe un cliente con ese CUIT -- se va a reutilizar ese registro.');
         return;
       }
@@ -409,7 +412,14 @@ export function CotizadorPage() {
                     placeholder="CUIT (sin guiones)"
                     style={{ width: 130 }}
                   />
-                  <input value={clienteNombreNuevo} onChange={(e) => setClienteNombreNuevo(e.target.value)} placeholder="Nombre del cliente nuevo" style={{ flex: 1 }} />
+                  <input
+                    value={clienteNombreNuevo}
+                    onChange={(e) => setClienteNombreNuevo(e.target.value)}
+                    placeholder="Nombre del cliente nuevo"
+                    style={{ flex: 1 }}
+                    disabled={clienteNuevoCoincide}
+                    title={clienteNuevoCoincide ? 'Se va a reutilizar el cliente existente -- el nombre no se puede editar desde aquí.' : undefined}
+                  />
                 </div>
                 {clienteNuevoBuscando && <span className="hint">Buscando en ARCA...</span>}
                 {clienteNuevoAviso && <div className="hint" style={{ color: 'var(--warn)' }}>{clienteNuevoAviso}</div>}
@@ -421,7 +431,7 @@ export function CotizadorPage() {
               </select>
             )}
             <label style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 4, fontSize: 11 }}>
-              <input type="checkbox" checked={clienteEsNuevo} onChange={(e) => { setClienteEsNuevo(e.target.checked); setCliente(''); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); }} />
+              <input type="checkbox" checked={clienteEsNuevo} onChange={(e) => { setClienteEsNuevo(e.target.checked); setCliente(''); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); setClienteNuevoCoincide(false); }} />
               {' '}Cliente nuevo (no está en la lista)
             </label>
           </div>
