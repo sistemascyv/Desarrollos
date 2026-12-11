@@ -400,7 +400,7 @@ export function CotizadorPage() {
           </div>
         </div>
         <div className="row" style={{ marginTop: 10 }}>
-          <div className="field">
+          <div className="field" style={{ flex: 1 }}>
             <label>Cliente</label>
             {clienteEsNuevo ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -435,6 +435,8 @@ export function CotizadorPage() {
               {' '}Cliente nuevo (no está en la lista)
             </label>
           </div>
+        </div>
+        <div className="row" style={{ marginTop: 10 }}>
           <div className="field"><label>Solicitado Por</label><input value={solicitadoPor} onChange={(e) => setSolicitadoPor(e.target.value)} /></div>
           <div className="field"><label>Teléfono</label><input value={telefono} onChange={(e) => setTelefono(e.target.value)} /></div>
           <div className="field" style={{ flex: 1 }}><label>Email</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></div>

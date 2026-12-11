@@ -102,7 +102,6 @@ export function CotizacionImprimirPage() {
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>
             <div>Señor(es): {clienteNombre || cot.cliente_nombre || '—'}</div>
-            <div>Atento: {clienteNombre || cot.cliente_nombre || '—'}</div>
           </div>
           <div>Remitente: {cot.solicitado_por || '—'}</div>
         </div>
