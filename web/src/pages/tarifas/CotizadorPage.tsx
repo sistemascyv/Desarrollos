@@ -120,6 +120,8 @@ export function CotizadorPage() {
   const [items, setItems] = useState<ItemForm[]>([itemVacio()]);
   const [seguroActivo, setSeguroActivo] = useState(true);
   const [seguroPorcentaje, setSeguroPorcentaje] = useState('0.7');
+  const [cambioZonaActivo, setCambioZonaActivo] = useState(false);
+  const [cambioZonaPorcentaje, setCambioZonaPorcentaje] = useState('30');
   const [contraReembolso, setContraReembolso] = useState('0');
   const [taxiFlet, setTaxiFlet] = useState('0');
   const [guardando, setGuardando] = useState(false);
@@ -149,7 +151,9 @@ export function CotizadorPage() {
     setCliente(''); setClienteEsNuevo(false); setClienteNuevoCuit(''); setClienteNombreNuevo(''); setClienteNuevoAviso(''); setClienteNuevoCoincide(false); setSolicitadoPor(''); setTelefono(''); setEmail('');
     setLugarCarga(''); setLugarDescarga(''); setTipoMercaderia(''); setObservacion('');
     setItems([itemVacio()]);
-    setSeguroActivo(true); setSeguroPorcentaje('0.7'); setContraReembolso('0'); setTaxiFlet('0');
+    setSeguroActivo(true); setSeguroPorcentaje('0.7');
+    setCambioZonaActivo(false); setCambioZonaPorcentaje('30');
+    setContraReembolso('0'); setTaxiFlet('0');
     setVista('form');
   }
 
@@ -219,9 +223,10 @@ export function CotizadorPage() {
     .filter((x): x is { p: ItemParseado; calc: NonNullable<typeof x.calc> } => x.calc !== null);
   const valorDeclaradoTotal = itemsValidos.reduce((a, { p }) => a + p.valorDeclarado, 0);
   const seguroPorcentajeNum = parseNum(seguroPorcentaje);
+  const cambioZonaPorcentajeNum = parseNum(cambioZonaPorcentaje);
   const contraReembolsoNum = parseNum(contraReembolso);
   const taxiFletNum = parseNum(taxiFlet);
-  const hayNumeroInvalido = [seguroPorcentajeNum, contraReembolsoNum, taxiFletNum].some((n) => Number.isNaN(n));
+  const hayNumeroInvalido = [seguroPorcentajeNum, cambioZonaPorcentajeNum, contraReembolsoNum, taxiFletNum].some((n) => Number.isNaN(n));
   const sucursalQuePaga = pagaEn === 'origen' ? traficoOrigen : traficoDestino;
   const totales = minimos && !hayItemInvalido && !hayNumeroInvalido
     ? calcularTotales({
@@ -230,6 +235,8 @@ export function CotizadorPage() {
         minimoAplicable: minimoDeSucursal(minimos, sucursalQuePaga),
         seguroActivo,
         seguroPorcentaje: seguroPorcentajeNum,
+        cambioZonaActivo,
+        cambioZonaPorcentaje: cambioZonaPorcentajeNum,
         contraReembolso: contraReembolsoNum,
         taxiFlet: taxiFletNum,
       })
@@ -246,7 +253,7 @@ export function CotizadorPage() {
       toast('Hay un ítem con un dato inválido: un número mal escrito, un Valor Declarado sin Kilos/Mts³ cargados, o que no cae en ninguna banda del Cuadro Tarifario (si es "Por Kg", le falta el peso real).', 'warn');
       return;
     }
-    if (hayNumeroInvalido) { toast('Revisá que el % de Seguro, Contra Reembolso y Taxi-Flet sean números válidos.', 'warn'); return; }
+    if (hayNumeroInvalido) { toast('Revisá que el % de Seguro, Cambio de Zona, Contra Reembolso y Taxi-Flet sean números válidos.', 'warn'); return; }
     if (itemsValidos.length === 0) { toast('Cargá al menos un ítem con Kilos o Mts³.', 'warn'); return; }
     if (!totales) { toast('No se pudieron cargar los mínimos por sucursal -- recargá la página e intentá de nuevo.', 'err'); return; }
 
@@ -283,8 +290,10 @@ export function CotizadorPage() {
             lugar_carga: lugarCarga.trim(), lugar_descarga: lugarDescarga.trim(),
             tipo_mercaderia: tipoMercaderia.trim(), observacion: observacion.trim(),
             seguro_activo: seguroActivo, seguro_porcentaje: seguroPorcentajeNum,
+            cambio_zona_activo: cambioZonaActivo, cambio_zona_porcentaje: cambioZonaPorcentajeNum,
             contra_reembolso: contraReembolsoNum, taxi_flet: taxiFletNum,
             sub_total: totales.subTotal, recargo: totales.recargo, seguro: totales.seguro,
+            cambio_zona: totales.cambioZona,
             neto_gravado: totales.netoGravado, iva: totales.iva, total: totales.total,
           });
           break;
@@ -483,12 +492,17 @@ export function CotizadorPage() {
             <label><input type="checkbox" checked={seguroActivo} onChange={(e) => setSeguroActivo(e.target.checked)} /> Seguro</label>
             {' '}
             <input inputMode="decimal" value={seguroPorcentaje} onChange={(e) => setSeguroPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!seguroActivo} /> %
+            <br />
+            <label><input type="checkbox" checked={cambioZonaActivo} onChange={(e) => setCambioZonaActivo(e.target.checked)} /> Cambio de Zona</label>
+            {' '}
+            <input inputMode="decimal" value={cambioZonaPorcentaje} onChange={(e) => setCambioZonaPorcentaje(e.target.value)} style={{ width: 70 }} disabled={!cambioZonaActivo} /> %
           </div>
 
           {totales && (
             <div style={{ minWidth: 320 }}>
               <FilaTotal label="Sub-Total" valor={money(totales.subTotal)} />
               <FilaTotal label="Seguro" valor={money(totales.seguro)} />
+              <FilaTotal label="Cambio de Zona" valor={money(totales.cambioZona)} />
               <FilaTotalEditable label="Contra Reembolso" value={contraReembolso} onChange={setContraReembolso} />
               <FilaTotalEditable label="Taxi-Flet" value={taxiFlet} onChange={setTaxiFlet} />
               <FilaTotal label="Recargo" valor={money(totales.recargo)} info="Se suma cuando el flete queda por debajo del mínimo de la sucursal que paga." />

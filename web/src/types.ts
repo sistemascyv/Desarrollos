@@ -148,6 +148,9 @@ export interface Cotizacion extends BaseRecord {
   observacion?: string;
   seguro_activo: boolean;
   seguro_porcentaje: number;
+  cambio_zona_activo: boolean;
+  cambio_zona_porcentaje: number;
+  cambio_zona: number;
   contra_reembolso: number;
   taxi_flet: number;
   sub_total: number;

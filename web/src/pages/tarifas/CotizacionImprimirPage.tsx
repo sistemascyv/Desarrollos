@@ -126,6 +126,7 @@ export function CotizacionImprimirPage() {
           <div className="row" style={{ justifyContent: 'space-between' }}><span>SubTotal:</span><span>{money(cot.sub_total)}</span></div>
           {cot.recargo > 0 && <div className="row" style={{ justifyContent: 'space-between' }}><span>Recargo mínimo:</span><span>{money(cot.recargo)}</span></div>}
           <div className="row" style={{ justifyContent: 'space-between' }}><span>Seguro:</span><span>{money(cot.seguro)}</span></div>
+          {cot.cambio_zona > 0 && <div className="row" style={{ justifyContent: 'space-between' }}><span>Cambio de Zona:</span><span>{money(cot.cambio_zona)}</span></div>}
           <div className="row" style={{ justifyContent: 'space-between' }}><span>Taxi-Flet:</span><span>{money(cot.taxi_flet)}</span></div>
           {cot.contra_reembolso > 0 && <div className="row" style={{ justifyContent: 'space-between' }}><span>Contra Reembolso:</span><span>{money(cot.contra_reembolso)}</span></div>}
           <hr />
