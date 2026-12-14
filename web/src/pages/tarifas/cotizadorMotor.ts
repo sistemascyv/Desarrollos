@@ -96,6 +96,7 @@ export interface TotalesCotizacion {
   subTotal: number;
   recargo: number;
   seguro: number;
+  cambioZona: number;
   netoGravado: number;
   iva: number;
   total: number;
@@ -107,16 +108,19 @@ export function calcularTotales(params: {
   minimoAplicable: number;
   seguroActivo: boolean;
   seguroPorcentaje: number;
+  cambioZonaActivo: boolean;
+  cambioZonaPorcentaje: number;
   contraReembolso: number;
   taxiFlet: number;
 }): TotalesCotizacion {
   const subTotal = redondear2(params.totalesItems.reduce((a, b) => a + b, 0));
   const recargo = redondear2(Math.max(0, params.minimoAplicable - subTotal));
   const seguro = redondear2(params.seguroActivo ? params.valorDeclaradoTotal * (params.seguroPorcentaje / 100) : 0);
-  const netoGravado = redondear2(subTotal + recargo + seguro + params.contraReembolso + params.taxiFlet);
+  const cambioZona = redondear2(params.cambioZonaActivo ? subTotal * (params.cambioZonaPorcentaje / 100) : 0);
+  const netoGravado = redondear2(subTotal + recargo + seguro + cambioZona + params.contraReembolso + params.taxiFlet);
   const iva = redondear2(netoGravado * 0.21);
   const total = redondear2(netoGravado + iva);
-  return { subTotal, recargo, seguro, netoGravado, iva, total };
+  return { subTotal, recargo, seguro, cambioZona, netoGravado, iva, total };
 }
 
 export function fechaVencimiento(fecha: string): string {
