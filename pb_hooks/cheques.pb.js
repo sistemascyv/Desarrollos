@@ -8,6 +8,38 @@
 // La lectura del CUIT desde la imagen del cheque se hace 100% en el
 // navegador (OCR con Tesseract, sin costo ni servicio externo) — ver
 // web/src/lib/ocr.ts.
+//
+// Auditoría (2026-12-15): creado_por/editado_por los pone el servidor con
+// el usuario logueado -- el frontend no manda nada, no se puede falsear.
+// Mismo patrón que pb_hooks/planilla.pb.js.
+
+onRecordBeforeCreateRequest((e) => {
+  const auth = $apis.requestInfo(e.httpContext).authRecord;
+  const quien = auth ? (auth.get("nombre") || auth.get("username") || auth.id) : "";
+  e.record.set("creado_por", quien);
+
+  const cuit = e.record.get("cuit_emisor");
+  const numero = e.record.get("numero_cheque");
+  if (cuit && numero) {
+    let yaExiste = false;
+    try {
+      $app.dao().findFirstRecordByFilter(
+        "cheques", "cuit_emisor = {:cuit} && numero_cheque = {:numero}",
+        { cuit: cuit, numero: numero }
+      );
+      yaExiste = true;
+    } catch (err) { /* no hay duplicado */ }
+    if (yaExiste) {
+      throw new BadRequestError("Ya hay un cheque cargado con ese CUIT y número (" + numero + ").");
+    }
+  }
+}, "cheques");
+
+onRecordBeforeUpdateRequest((e) => {
+  const auth = $apis.requestInfo(e.httpContext).authRecord;
+  const quien = auth ? (auth.get("nombre") || auth.get("username") || auth.id) : "";
+  e.record.set("editado_por", quien);
+}, "cheques");
 
 routerAdd("GET", "/api/cheques/bcra/:cuit", (c) => {
   // El chequeo de acceso va inline (no como función aparte arriba del

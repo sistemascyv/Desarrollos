@@ -20,7 +20,14 @@
 // datos para ese CUIT.
 routerAdd("GET", "/api/clientes/arca/:cuit", (c) => {
   const info = $apis.requestInfo(c);
-  if (!info.authRecord) {
+  const auth = info.authRecord;
+  // auth.get("modulos") da los bytes crudos (no un array de strings real) en
+  // este runtime -- mismo hack de decodificación ya usado en cheques.pb.js/
+  // deudores.pb.js/fichadas.pb.js/km_real.pb.js/pressa.pb.js/vales_caja.pb.js.
+  const rawModulos = auth ? auth.get("modulos") : null;
+  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
+  const tieneModulo = auth && (auth.get("rol") === "admin" || modulosTexto.indexOf("clientes") !== -1 || modulosTexto.indexOf("cotizador") !== -1);
+  if (!tieneModulo) {
     return c.json(403, { message: "No tenés acceso a esta función." });
   }
 
@@ -93,7 +100,19 @@ routerAdd("POST", "/api/clientes/arca/refrescar-token", (c) => {
   const body = info.data || {};
 
   const secretoEsperado = $os.getenv("ARCA_REFRESH_SECRET");
-  if (!secretoEsperado || body.secreto !== secretoEsperado) {
+  const secretoRecibido = String(body.secreto || "");
+  // Comparación en tiempo constante -- evita que un timing attack adivine
+  // el secreto caracter por caracter (el endpoint no tiene auth de usuario,
+  // solo este secreto compartido).
+  let difiere = !secretoEsperado || secretoRecibido.length !== secretoEsperado.length;
+  if (!difiere) {
+    let acc = 0;
+    for (let i = 0; i < secretoEsperado.length; i++) {
+      acc |= secretoRecibido.charCodeAt(i) ^ secretoEsperado.charCodeAt(i);
+    }
+    difiere = acc !== 0;
+  }
+  if (difiere) {
     return c.json(403, { message: "No autorizado." });
   }
   if (!body.token || !body.sign || !body.expira) {
