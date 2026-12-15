@@ -114,6 +114,21 @@ export function AsignarVacacionesSub() {
   async function asignarPeriodo() {
     if (!idLegajoNuevo || !desdeNuevo || !hastaNuevo) { toast('Completá empleado, desde y hasta.', 'warn'); return; }
     if (hastaNuevo < desdeNuevo) { toast('"Hasta" no puede ser anterior a "Desde".', 'warn'); return; }
+
+    // Solapamiento con un período YA asignado al MISMO legajo (ej: cargarlo
+    // dos veces sin querer) -- detectarSolapamientoGrupo de abajo solo
+    // compara contra compañeros del mismo grupo de restricción, nunca
+    // contra los propios períodos de este legajo.
+    const solapaMismoLegajo = vacaciones.filter((v) => v.legajo === idLegajoNuevo && desdeNuevo <= v.hasta && hastaNuevo >= v.desde);
+    if (solapaMismoLegajo.length) {
+      const detalle = solapaMismoLegajo.map((v) => `${v.desde} a ${v.hasta}`).join(', ');
+      const ok = await confirm(
+        `${legajoPorId.get(idLegajoNuevo)?.nombre || 'Este empleado'} ya tiene un período asignado que se superpone (${detalle}). ¿Asignar igual?`,
+        'Período superpuesto',
+      );
+      if (!ok) return;
+    }
+
     setGuardando(true);
     try {
       const creado = await pb.collection('fichadas_vacaciones').create<FichadasVacacion>({
