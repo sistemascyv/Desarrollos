@@ -10,7 +10,7 @@ onRecordBeforeAuthWithPasswordRequest((e) => {
   }
 }, "usuarios");
 
-onRecordAuthRefreshRequest((e) => {
+onRecordBeforeAuthRefreshRequest((e) => {
   if (e.record && e.record.get("activo") === false) {
     throw new BadRequestError("Usuario desactivado. Contactá a un administrador.");
   }
