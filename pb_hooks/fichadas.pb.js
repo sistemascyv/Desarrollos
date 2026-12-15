@@ -73,6 +73,16 @@ function sincronizarActivoDesdeLegajo(e) {
 onRecordBeforeCreateRequest(sincronizarActivoDesdeLegajo, "choferes");
 onRecordBeforeUpdateRequest(sincronizarActivoDesdeLegajo, "choferes");
 
+// Auditoria (2026-12-15): editar una marca ya importada del reloj (fecha/
+// hora/tarjeta) no dejaba ningun rastro de quien lo hizo -- editado_por lo
+// pone el servidor con el usuario logueado, mismo patron que
+// pb_hooks/planilla.pb.js.
+onRecordBeforeUpdateRequest((e) => {
+  const auth = $apis.requestInfo(e.httpContext).authRecord;
+  const quien = auth ? (auth.get("nombre") || auth.get("username") || auth.id) : "";
+  e.record.set("editado_por", quien);
+}, "fichadas_marcas");
+
 routerAdd("POST", "/api/fichadas/marcas/importar", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;

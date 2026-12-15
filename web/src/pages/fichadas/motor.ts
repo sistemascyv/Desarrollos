@@ -228,7 +228,10 @@ export function procesarPeriodo(params: {
         // no la consumimos acá — queda libre para el paso de "tramos
         // extra" de abajo, que empareja entrada+salida reales aunque no
         // se parezcan al horario teórico.
-        if (bestE >= 0 && bestS >= 0) {
+        // También se descarta si la salida matcheada queda ANTES que la
+        // entrada (una marca cargada/editada a mano fuera de orden) --
+        // sin este chequeo "worked" daba negativo sin ningún aviso.
+        if (bestE >= 0 && bestS >= 0 && marcasGlobal[bestS].abs > marcasGlobal[bestE].abs) {
           usados[bestE] = true; usados[bestS] = true;
           depositoDelDia = marcasGlobal[bestE].deposito;
           worked += marcasGlobal[bestS].abs - marcasGlobal[bestE].abs;

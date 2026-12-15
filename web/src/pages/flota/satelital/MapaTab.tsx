@@ -125,19 +125,31 @@ function FlotaMapa({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
     const vivos = new Set<string>();
     vehiculos.forEach((v) => {
       if (v.lat === null || v.lng === null) return;
+      // Dato GPS corrupto del proveedor (fuera de rango, o "null island"
+      // 0,0) -- se descarta en vez de pasarlo a Leaflet, que tira una
+      // excepción no capturada con NaN/valores imposibles y puede dejar
+      // el mapa roto hasta el próximo refresco (cada 60s).
+      const coordenadaValida = Number.isFinite(v.lat) && Number.isFinite(v.lng)
+        && Math.abs(v.lat) <= 90 && Math.abs(v.lng) <= 180 && !(v.lat === 0 && v.lng === 0);
+      if (!coordenadaValida) return;
       vivos.add(v.id);
-      const popup = `<strong>${v.alias}</strong> (${v.patente})<br>${v.estado || '—'}<br>${num(v.velocidad)} km/h · ${v.direccion || ''}<br><span style="color:#888">${formatoFecha(v.actualizado)}</span>`;
-      let marcador = marcadoresRef.current.get(v.id);
-      if (marcador) {
-        marcador.setLatLng([v.lat, v.lng]);
-        marcador.setIcon(iconoParaVehiculo(v));
-        marcador.setPopupContent(popup);
-      } else {
-        marcador = L.marker([v.lat, v.lng], { icon: iconoParaVehiculo(v) }).addTo(grupo);
-        marcador.bindPopup(popup);
-        marcador.bindTooltip(v.alias);
-        marcador.on('click', () => mostrarRecorrido(v));
-        marcadoresRef.current.set(v.id, marcador);
+      try {
+        const popup = `<strong>${v.alias}</strong> (${v.patente})<br>${v.estado || '—'}<br>${num(v.velocidad)} km/h · ${v.direccion || ''}<br><span style="color:#888">${formatoFecha(v.actualizado)}</span>`;
+        let marcador = marcadoresRef.current.get(v.id);
+        if (marcador) {
+          marcador.setLatLng([v.lat, v.lng]);
+          marcador.setIcon(iconoParaVehiculo(v));
+          marcador.setPopupContent(popup);
+        } else {
+          marcador = L.marker([v.lat, v.lng], { icon: iconoParaVehiculo(v) }).addTo(grupo);
+          marcador.bindPopup(popup);
+          marcador.bindTooltip(v.alias);
+          marcador.on('click', () => mostrarRecorrido(v));
+          marcadoresRef.current.set(v.id, marcador);
+        }
+      } catch {
+        // un solo vehiculo con datos raros no debe romper el mapa entero
+        vivos.delete(v.id);
       }
     });
     // Sacar del grupo (no del mapa directo) las unidades que ya no vinieron

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ClientResponseError } from 'pocketbase';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
@@ -144,7 +145,15 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
       onChanged();
       toast('Empleado agregado.', 'ok');
     } catch (e) {
-      toast('Error: ' + (e instanceof Error ? e.message : ''), 'err');
+      const esTarjetaDuplicada =
+        e instanceof ClientResponseError &&
+        (e.response?.data as Record<string, { code?: string }> | undefined)?.nro_tarjeta?.code === 'validation_not_unique';
+      toast(
+        esTarjetaDuplicada
+          ? `Ya hay otro legajo con el N° ${nroLegajo.trim()} -- revisá que no esté repetido.`
+          : 'Error: ' + (e instanceof Error ? e.message : ''),
+        'err'
+      );
     }
   }
 
