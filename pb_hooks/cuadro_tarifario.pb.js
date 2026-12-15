@@ -49,27 +49,34 @@ routerAdd("POST", "/api/cuadro-tarifario/aplicar-porcentaje", (c) => {
   // proyecto).
   const filas = dao.findRecordsByFilter(coleccion.id, "rango_kg_desde >= 0", "", 500, 0);
 
-  filas.forEach((f) => {
-    if (f.get("categoria") === "seco") {
-      const valores = leerJson(f.get("valores")) || {};
-      const nuevos = {};
-      Object.keys(valores).forEach((k) => {
-        nuevos[k] = redondear2(valores[k] * factor);
-      });
-      f.set("valores", nuevos);
-    } else {
-      const valorActual = Number(f.get("valor")) || 0;
-      f.set("valor", redondear2(valorActual * factor));
-    }
-    dao.saveRecord(f);
-  });
+  // Todo el guardado (filas + minimos) en una sola transaccion -- antes,
+  // si fallaba a mitad de camino (ej. fila 300 de 500), la tabla quedaba
+  // con precios de dos "versiones" mezcladas sin ningun aviso. Si algo
+  // falla ahora, runInTransaction hace rollback de todo lo ya guardado.
+  dao.runInTransaction((txDao) => {
+    filas.forEach((f) => {
+      if (f.get("categoria") === "seco") {
+        const valores = leerJson(f.get("valores")) || {};
+        const nuevos = {};
+        Object.keys(valores).forEach((k) => {
+          nuevos[k] = redondear2(valores[k] * factor);
+        });
+        f.set("valores", nuevos);
+      } else {
+        const valorActual = Number(f.get("valor")) || 0;
+        f.set("valor", redondear2(valorActual * factor));
+      }
+      txDao.saveRecord(f);
+    });
 
-  // Filtro real, no vacio -- mismo motivo que arriba.
-  const minimos = dao.findFirstRecordByFilter("cuadro_tarifario_minimos", "cordoba >= 0");
-  ["cordoba", "san_francisco", "rosario", "buenos_aires"].forEach((campo) => {
-    minimos.set(campo, redondear2((Number(minimos.get(campo)) || 0) * factor));
+    // Filtro real, no vacio -- mismo motivo que arriba.
+    const minimos = txDao.findFirstRecordByFilter("cuadro_tarifario_minimos", "cordoba >= 0");
+    ["cordoba", "san_francisco", "rosario", "buenos_aires"].forEach((campo) => {
+      minimos.set(campo, redondear2((Number(minimos.get(campo)) || 0) * factor));
+    });
+    txDao.saveRecord(minimos);
+    return null;
   });
-  dao.saveRecord(minimos);
 
   return c.json(200, { ok: true, filas_actualizadas: filas.length });
 });
