@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { pb } from '../../lib/pb';
+import { useAuth } from '../../lib/AuthContext';
 import { useToast } from '../../lib/ToastContext';
 import { fechaSola, monthLabel, isoDate } from '../../lib/format';
 import type {
@@ -19,6 +20,8 @@ export function PerfilEmpleadoPage() {
   const { legajoId } = useParams<{ legajoId: string }>();
   const navigate = useNavigate();
   const toast = useToast();
+  const { canAccessModule } = useAuth();
+  const puedeVerSueldos = canAccessModule('sueldos');
 
   const [cargando, setCargando] = useState(true);
   const [legajo, setLegajo] = useState<FichadasLegajo | null>(null);
@@ -50,9 +53,11 @@ export function PerfilEmpleadoPage() {
           pb.collection('fichadas_vacaciones').getFullList<FichadasVacacion>({
             filter: pb.filter('legajo = {:l}', { l: legajoId }), sort: '-desde',
           }),
-          pb.collection('sueldos_liquidaciones').getFullList<SueldosLiquidacion>({
-            filter: pb.filter('legajo = {:l}', { l: legajoId }), sort: '-periodo',
-          }),
+          puedeVerSueldos
+            ? pb.collection('sueldos_liquidaciones').getFullList<SueldosLiquidacion>({
+                filter: pb.filter('legajo = {:l}', { l: legajoId }), sort: '-periodo',
+              })
+            : Promise.resolve([]),
         ]);
         setLegajo(l);
         setEmpresas(emp);
@@ -167,24 +172,28 @@ export function PerfilEmpleadoPage() {
           </table>
         </div>
 
-        <h3 style={{ fontSize: 13, color: 'var(--accent)', marginTop: 18 }}>Liquidaciones</h3>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Período</th><th className="num">Bruto</th><th className="num">Descuentos</th><th className="num">Neto</th><th></th></tr></thead>
-            <tbody>
-              {liquidaciones.map((l) => (
-                <tr key={l.id}>
-                  <td>{monthLabel(l.periodo)}</td>
-                  <td className="num">{l.bruto.toLocaleString('es-AR')}</td>
-                  <td className="num">{l.total_descuentos.toLocaleString('es-AR')}</td>
-                  <td className="num">{l.neto.toLocaleString('es-AR')}</td>
-                  <td><button className="small secondary" onClick={() => setDetalleAbierto(l)}>Ver detalle</button></td>
-                </tr>
-              ))}
-              {!liquidaciones.length && <tr><td className="empty" colSpan={5}>Sin liquidaciones guardadas todavía.</td></tr>}
-            </tbody>
-          </table>
-        </div>
+        {puedeVerSueldos && (
+          <>
+            <h3 style={{ fontSize: 13, color: 'var(--accent)', marginTop: 18 }}>Liquidaciones</h3>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Período</th><th className="num">Bruto</th><th className="num">Descuentos</th><th className="num">Neto</th><th></th></tr></thead>
+                <tbody>
+                  {liquidaciones.map((l) => (
+                    <tr key={l.id}>
+                      <td>{monthLabel(l.periodo)}</td>
+                      <td className="num">{l.bruto.toLocaleString('es-AR')}</td>
+                      <td className="num">{l.total_descuentos.toLocaleString('es-AR')}</td>
+                      <td className="num">{l.neto.toLocaleString('es-AR')}</td>
+                      <td><button className="small secondary" onClick={() => setDetalleAbierto(l)}>Ver detalle</button></td>
+                    </tr>
+                  ))}
+                  {!liquidaciones.length && <tr><td className="empty" colSpan={5}>Sin liquidaciones guardadas todavía.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
 
         {!esChofer && (
           <>

@@ -1,4 +1,21 @@
 /// <reference path="../pb_data/types.d.ts" />
+// Auditoria de seguridad (2026-12-15): el chequeo de "activo" vivia solo en
+// AuthContext.tsx (frontend) -- un usuario desactivado podia seguir
+// pidiendo tokens directo contra la API (curl/Postman) sin pasar por esa
+// pantalla. Estos dos hooks lo bloquean en el servidor: ni login nuevo ni
+// refresh de un token ya emitido funcionan si "activo" quedo en false.
+onRecordBeforeAuthWithPasswordRequest((e) => {
+  if (e.record && e.record.get("activo") === false) {
+    throw new BadRequestError("Usuario desactivado. Contactá a un administrador.");
+  }
+}, "usuarios");
+
+onRecordAuthRefreshRequest((e) => {
+  if (e.record && e.record.get("activo") === false) {
+    throw new BadRequestError("Usuario desactivado. Contactá a un administrador.");
+  }
+}, "usuarios");
+
 // Cambiar la contraseña de un usuario, solo para administradores -- no
 // usa el flujo de autoservicio normal de PocketBase (que exige
 // oldPassword, pensado para que el propio usuario cambie su
