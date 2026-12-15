@@ -32,3 +32,21 @@ export async function buscarClienteExistentePorCuit(cuit: string): Promise<Clien
     return null;
   }
 }
+
+// Crea un cliente nuevo -- si otro alta con el mismo CUIT ganó la carrera
+// justo en el medio (índice único de la base, ver
+// 1789790000_clientes_cuit_indice_unico.js), reutiliza ese registro en vez
+// de fallar.
+export async function crearClienteConCuit(nombre: string, cuit: string): Promise<Cliente> {
+  try {
+    return await pb.collection('clientes').create<Cliente>({ nombre: nombre.trim(), cuit, activo: true });
+  } catch (e) {
+    const esCuitDuplicado =
+      e instanceof ClientResponseError &&
+      (e.response?.data as Record<string, { code?: string }> | undefined)?.cuit?.code === 'validation_not_unique';
+    if (!esCuitDuplicado) throw e;
+    const existente = await buscarClienteExistentePorCuit(cuit);
+    if (!existente) throw e;
+    return existente;
+  }
+}

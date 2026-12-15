@@ -9,7 +9,7 @@ import type { Cliente, Cotizacion, CotizacionItem, CuadroTarifarioFila, CuadroTa
 import { claveZona, calcularItem, calcularItemFrioCongelado, calcularTotales, minimoDeSucursal } from './cotizadorMotor';
 import { CATEGORIAS, type CategoriaId } from '../../lib/categoriasTarifario';
 import { esCuitValido } from '../../lib/cuit';
-import { buscarClienteExistentePorCuit, consultarArca } from '../../lib/clientesArca';
+import { buscarClienteExistentePorCuit, consultarArca, crearClienteConCuit } from '../../lib/clientesArca';
 
 const SUCURSALES: { id: Sucursal; label: string }[] = [
   { id: 'cordoba', label: 'Córdoba' },
@@ -58,7 +58,7 @@ function parsearItem(it: ItemForm): ItemParseado {
   const m3 = parseNum(it.m3);
   const bultos = parseNum(it.bultos);
   const valorDeclarado = parseNum(it.valorDeclarado);
-  const invalido = [kilos, m3, bultos, valorDeclarado].some((n) => Number.isNaN(n));
+  const invalido = [kilos, m3, bultos, valorDeclarado].some((n) => Number.isNaN(n) || n < 0);
   const tieneCarga = !invalido && (kilos > 0 || m3 > 0);
   return { kilos, m3, bultos, valorDeclarado, invalido, tieneCarga };
 }
@@ -270,7 +270,7 @@ export function CotizadorPage() {
         const existente = cuitLimpio ? await buscarClienteExistentePorCuit(cuitLimpio) : null;
         clienteIdFinal = existente
           ? existente.id
-          : (await pb.collection('clientes').create<Cliente>({ nombre: clienteNombreNuevo.trim(), cuit: cuitLimpio, activo: true })).id;
+          : (await crearClienteConCuit(clienteNombreNuevo.trim(), cuitLimpio)).id;
       }
 
       // El numero correlativo lo asigna el hook del servidor leyendo "el

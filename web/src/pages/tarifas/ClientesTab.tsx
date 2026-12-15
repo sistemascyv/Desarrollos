@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ClientResponseError } from 'pocketbase';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { AdminSimpleTab } from '../admin/AdminSimpleTab';
@@ -54,7 +55,13 @@ export function ClientesTab({ version, onChanged }: { version: number; onChanged
       onChanged();
       toast('Cliente agregado.', 'ok');
     } catch (e) {
-      toast('Error: ' + (e instanceof Error ? e.message : ''), 'err');
+      // Otra alta con el mismo CUIT gano la carrera justo en el medio
+      // (indice unico de la base, ver 1789790000_clientes_cuit_indice_unico.js)
+      // -- mismo aviso que el chequeo preventivo de arriba, no un error crudo.
+      const esCuitDuplicado =
+        e instanceof ClientResponseError &&
+        (e.response?.data as Record<string, { code?: string }> | undefined)?.cuit?.code === 'validation_not_unique';
+      toast(esCuitDuplicado ? 'Ya existe un cliente con ese CUIT.' : 'Error: ' + (e instanceof Error ? e.message : ''), esCuitDuplicado ? 'warn' : 'err');
     }
   }
 
