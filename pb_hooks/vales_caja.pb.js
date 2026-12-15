@@ -47,20 +47,25 @@ routerAdd("POST", "/api/vales-caja/:id/usar", (c) => {
     throw new NotFoundError("Vale de caja no encontrado.");
   }
   const body = info.data || {};
-  record.set("usado", true);
-  record.set("periodo_desde", body.desde || "");
-  record.set("periodo_hasta", body.hasta || "");
-  dao.saveRecord(record);
-  try {
-    const coleccionHistorial = dao.findCollectionByNameOrId("vales_caja_historial");
-    dao.saveRecord(new Record(coleccionHistorial, {
+  // Cambio de estado + fila de historial en una sola transaccion -- antes,
+  // si el guardado del historial fallaba, el vale quedaba marcado "usado"
+  // igual (el error se tragaba a proposito) sin ningun rastro de ese
+  // cambio en la coleccion cuyo unico proposito es auditarlo.
+  dao.runInTransaction((txDao) => {
+    record.set("usado", true);
+    record.set("periodo_desde", body.desde || "");
+    record.set("periodo_hasta", body.hasta || "");
+    txDao.saveRecord(record);
+    const coleccionHistorial = txDao.findCollectionByNameOrId("vales_caja_historial");
+    txDao.saveRecord(new Record(coleccionHistorial, {
       vale: id,
       accion: "usar",
       periodo_desde: body.desde || "",
       periodo_hasta: body.hasta || "",
       usuario: auth.get("nombre") || auth.get("username") || auth.id,
     }));
-  } catch (histErr) { /* no bloqueamos la respuesta si falla el historial */ }
+    return null;
+  });
   return c.json(200, { usado: true });
 });
 
@@ -84,19 +89,20 @@ routerAdd("POST", "/api/vales-caja/:id/liberar", (c) => {
   } catch (err) {
     throw new NotFoundError("Vale de caja no encontrado.");
   }
-  record.set("usado", false);
-  record.set("periodo_desde", "");
-  record.set("periodo_hasta", "");
-  dao.saveRecord(record);
-  try {
-    const coleccionHistorial = dao.findCollectionByNameOrId("vales_caja_historial");
-    dao.saveRecord(new Record(coleccionHistorial, {
+  dao.runInTransaction((txDao) => {
+    record.set("usado", false);
+    record.set("periodo_desde", "");
+    record.set("periodo_hasta", "");
+    txDao.saveRecord(record);
+    const coleccionHistorial = txDao.findCollectionByNameOrId("vales_caja_historial");
+    txDao.saveRecord(new Record(coleccionHistorial, {
       vale: id,
       accion: "liberar",
       periodo_desde: "",
       periodo_hasta: "",
       usuario: auth.get("nombre") || auth.get("username") || auth.id,
     }));
-  } catch (histErr) { /* no bloqueamos la respuesta si falla el historial */ }
+    return null;
+  });
   return c.json(200, { usado: false });
 });
