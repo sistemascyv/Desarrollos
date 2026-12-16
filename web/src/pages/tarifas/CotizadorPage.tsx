@@ -262,6 +262,28 @@ export function CotizadorPage() {
     if (itemsValidos.length === 0) { toast('Cargá al menos un ítem con Kilos o Mts³.', 'warn'); return; }
     if (!totales) { toast('No se pudieron cargar los mínimos por sucursal -- recargá la página e intentá de nuevo.', 'err'); return; }
 
+    // El Cuadro Tarifario cargado al abrir esta pantalla puede haber
+    // quedado viejo si un admin aplicó un aumento mientras la pestaña
+    // seguía abierta (es una SPA, no hay remount). Antes de guardar, se
+    // compara contra el servidor -- si cambió, se recarga y se pide
+    // revisar el total de nuevo en vez de guardar con precios desactualizados.
+    try {
+      const [cuadroFresco, minimosFrescos] = await Promise.all([
+        pb.collection('cuadro_tarifario').getFullList<CuadroTarifarioFila>({ sort: 'rango_kg_desde' }),
+        pb.collection('cuadro_tarifario_minimos').getFullList<CuadroTarifarioMinimos>(),
+      ]);
+      const cambioPrecios = JSON.stringify(cuadroFresco) !== JSON.stringify(filas) || JSON.stringify(minimosFrescos[0] || null) !== JSON.stringify(minimos);
+      if (cambioPrecios) {
+        setFilas(cuadroFresco);
+        setMinimos(minimosFrescos[0] || null);
+        toast('El Cuadro Tarifario se actualizó mientras tenías esta pantalla abierta -- se recargaron los precios. Revisá el total antes de volver a guardar.', 'warn');
+        return;
+      }
+    } catch (e) {
+      toast('No se pudo verificar el Cuadro Tarifario: ' + (e instanceof Error ? e.message : ''), 'err');
+      return;
+    }
+
     setGuardando(true);
     let cot: Cotizacion | null = null;
     try {
