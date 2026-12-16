@@ -109,9 +109,13 @@ export function LiquidacionChoferesSub() {
         item('Aguas y Gaseosas', aguasGaseosasCant, NOMBRE_TARIFA_AGUAS),
         item('Feriados trabajados', feriadosCant, NOMBRE_TARIFA_FERIADOS),
       ];
+      // Bloquear, no solo avisar -- antes esto dejaba guardar la liquidación
+      // igual con monto 0 en el concepto sin tarifa, mismo criterio que ya
+      // usa LiquidacionAdministrativosSub para viáticos.
       const tarifasFaltantes = items.filter((i) => i.tarifa === null).map((i) => i.concepto);
       if (tarifasFaltantes.length) {
-        toast('No se encontró la tarifa de: ' + tarifasFaltantes.join(', ') + ' (revisá los nombres en Sueldos → Tarifas de viaje).', 'warn');
+        setAviso('No se encontró la tarifa de: ' + tarifasFaltantes.join(', ') + ' (revisá los nombres en Sueldos → Tarifas de viaje).');
+        return;
       }
 
       const variable = items.reduce((acc, i) => acc + i.monto, 0) + cydManual;
