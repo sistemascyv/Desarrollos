@@ -32,9 +32,7 @@ routerAdd("POST", "/api/vales-caja/:id/usar", (c) => {
   if (!auth) {
     throw new ForbiddenError("No tenés permiso para esto.");
   }
-  const rawModulos = auth.get("modulos");
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneAcceso = auth.get("rol") === "admin" || modulosTexto.indexOf("planilla_choferes") !== -1 || modulosTexto.indexOf("vale_caja") !== -1;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, ["planilla_choferes", "vale_caja"]);
   if (!tieneAcceso) {
     throw new ForbiddenError("No tenés permiso para esto.");
   }
@@ -85,9 +83,7 @@ routerAdd("POST", "/api/vales-caja/:id/liberar", (c) => {
   if (!auth) {
     throw new ForbiddenError("No tenés permiso para esto.");
   }
-  const rawModulos = auth.get("modulos");
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneAcceso = auth.get("rol") === "admin" || modulosTexto.indexOf("planilla_choferes") !== -1 || modulosTexto.indexOf("vale_caja") !== -1;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, ["planilla_choferes", "vale_caja"]);
   if (!tieneAcceso) {
     throw new ForbiddenError("No tenés permiso para esto.");
   }

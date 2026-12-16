@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ClientResponseError } from 'pocketbase';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { isoDate, fechaSola } from '../../lib/format';
 import { useAuth } from '../../lib/AuthContext';
 import { useConfirm } from '../../lib/ConfirmContext';
+import { crearConNumeroCorrelativo } from '../../lib/correlativo';
+import { imprimirDocumento } from '../../lib/imprimirDocumento';
 import type { Recibo } from '../../types';
 import { MembreteImpreso } from '../../components/MembreteImpreso';
 
@@ -88,18 +89,7 @@ export function RecibosPage() {
 
   function imprimir(r: Recibo) {
     setParaImprimir(r);
-    document.body.classList.add('imprimiendo-recibo');
-    const estiloPagina = document.createElement('style');
-    estiloPagina.textContent = '@media print { @page { size: A4 portrait; margin: 0; } }';
-    document.head.appendChild(estiloPagina);
-    setTimeout(() => {
-      try {
-        window.print();
-      } finally {
-        document.body.classList.remove('imprimiendo-recibo');
-        document.head.removeChild(estiloPagina);
-      }
-    }, 50);
+    imprimirDocumento('imprimiendo-recibo');
   }
 
   async function cargarHistorial() {
@@ -145,24 +135,12 @@ export function RecibosPage() {
 
     setGuardando(true);
     try {
-      // Numero correlativo asignado por el servidor -- mismo reintento ante
-      // colision que en Cotizador/Vale de Caja (ver
-      // pb_migrations/1789310000_numeros_correlativos_indice_unico.js).
-      let creado!: Recibo;
-      for (let intento = 1; ; intento++) {
-        try {
-          creado = await pb.collection('recibos').create<Recibo>({
-            fecha, recibido_de: recibidoDe.trim(), importe: valor, moneda,
-            concepto: concepto.trim() || undefined,
-          });
-          break;
-        } catch (e) {
-          const esColisionDeNumero =
-            e instanceof ClientResponseError &&
-            (e.response?.data as Record<string, { code?: string }> | undefined)?.numero?.code === 'validation_not_unique';
-          if (!esColisionDeNumero || intento >= 5) throw e;
-        }
-      }
+      const creado = await crearConNumeroCorrelativo(() =>
+        pb.collection('recibos').create<Recibo>({
+          fecha, recibido_de: recibidoDe.trim(), importe: valor, moneda,
+          concepto: concepto.trim() || undefined,
+        })
+      );
       setUltimoCreado(creado);
       toast(`Recibo N° ${creado.numero} guardado.`, 'ok');
       cargarHistorial();
