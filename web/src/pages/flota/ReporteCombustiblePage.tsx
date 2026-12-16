@@ -106,7 +106,7 @@ function filaDesdeCeldas(c: string[], idx: IndicesColumnas): Movimiento | null {
 // El export legacy ("ControlCombustible") es en realidad HTML con
 // extensión .xls — mismo truco que AlertasDeStock.xls, se parsea con
 // DOMParser nativo, sin depender de ninguna librería.
-function parseHtmlDisfrazado(html: string): Movimiento[] {
+function parseHtmlDisfrazado(html: string): { movimientos: Movimiento[]; filasDescartadas: number } {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const table = doc.querySelector('table');
   if (!table) throw new Error('No se encontró ninguna tabla en el archivo.');
@@ -116,13 +116,14 @@ function parseHtmlDisfrazado(html: string): Movimiento[] {
   const idx = indicesDeHeader(headers);
   if (idx.cm < 0 || idx.km < 0) throw new Error('No se reconocen las columnas esperadas (Camion, KmRecorridos, LitrosConsumidos...).');
   const out: Movimiento[] = [];
+  let filasDescartadas = 0;
   for (let i = 1; i < filas.length; i++) {
     const celdas = [...filas[i].querySelectorAll('td')].map((x) => x.textContent?.trim() || '');
     if (celdas.length === 0) continue;
     const m = filaDesdeCeldas(celdas, idx);
-    if (m) out.push(m);
+    if (m) out.push(m); else filasDescartadas++;
   }
-  return out;
+  return { movimientos: out, filasDescartadas };
 }
 
 export function ReporteCombustiblePage() {
@@ -141,6 +142,7 @@ export function ReporteCombustiblePage() {
   const [movArchivo, setMovArchivo] = useState<Movimiento[]>([]);
   const [nombreArchivo, setNombreArchivo] = useState('');
   const [errorArchivo, setErrorArchivo] = useState('');
+  const [avisoFilasDescartadas, setAvisoFilasDescartadas] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [historialKey, setHistorialKey] = useState(0);
@@ -171,6 +173,7 @@ export function ReporteCombustiblePage() {
 
   async function handleFile(file: File) {
     setErrorArchivo('');
+    setAvisoFilasDescartadas(0);
     try {
       const buf = await file.arrayBuffer();
       const inicio = new TextDecoder().decode(new Uint8Array(buf.slice(0, 500))).trim().toLowerCase();
@@ -178,10 +181,11 @@ export function ReporteCombustiblePage() {
         throw new Error('El archivo no parece ser el export de ControlCombustible (HTML con extensión .xls). Si tenés un .xlsx real, avisá para sumarle soporte.');
       }
       const html = new TextDecoder('utf-8').decode(buf);
-      const movs = parseHtmlDisfrazado(html);
+      const { movimientos: movs, filasDescartadas } = parseHtmlDisfrazado(html);
       if (movs.length === 0) throw new Error('No se encontraron viajes válidos en el archivo.');
       setMovArchivo(movs);
       setNombreArchivo(file.name);
+      setAvisoFilasDescartadas(filasDescartadas);
       setOrigen('archivo');
       try {
         await pb.collection('reportes_archivo').create({
@@ -206,6 +210,7 @@ export function ReporteCombustiblePage() {
     setMovArchivo([]);
     setNombreArchivo('');
     setErrorArchivo('');
+    setAvisoFilasDescartadas(0);
   }
 
   const nombreChofer = (id: string) => choferes.find((c) => c.id === id)?.nombre || id;
@@ -326,6 +331,12 @@ export function ReporteCombustiblePage() {
             hacé clic o arrastrá acá el archivo — se analiza en tu navegador, no se guarda en el sistema.
           </div>
           {errorArchivo && <div className="hint" style={{ color: 'var(--err)', marginTop: 6 }}>{errorArchivo}</div>}
+          {avisoFilasDescartadas > 0 && (
+            <div className="hint" style={{ color: 'var(--warn)', marginTop: 6 }}>
+              Atención: se ignoraron {avisoFilasDescartadas} fila{avisoFilasDescartadas === 1 ? '' : 's'} del archivo
+              (sin camión, km o litros válidos) -- el promedio no las incluye.
+            </div>
+          )}
         </div>
       </div>
 
