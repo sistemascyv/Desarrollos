@@ -47,6 +47,16 @@ routerAdd("POST", "/api/vales-caja/:id/usar", (c) => {
     throw new NotFoundError("Vale de caja no encontrado.");
   }
   const body = info.data || {};
+  // Si ya estaba usado en OTRO período, rechazar en vez de pisarlo en
+  // silencio -- con dos pestañas abiertas para el mismo chofer con rangos
+  // distintos, la lista de una puede no haberse refrescado y mostrar como
+  // libre un vale que la otra ya usó.
+  if (record.get("usado") &&
+      (record.get("periodo_desde") !== (body.desde || "") || record.get("periodo_hasta") !== (body.hasta || ""))) {
+    throw new BadRequestError(
+      `Este vale ya está usado en el período ${record.get("periodo_desde")} a ${record.get("periodo_hasta")}. Recargá la pantalla.`
+    );
+  }
   // Cambio de estado + fila de historial en una sola transaccion -- antes,
   // si el guardado del historial fallaba, el vale quedaba marcado "usado"
   // igual (el error se tragaba a proposito) sin ningun rastro de ese
@@ -89,6 +99,13 @@ routerAdd("POST", "/api/vales-caja/:id/liberar", (c) => {
   } catch (err) {
     throw new NotFoundError("Vale de caja no encontrado.");
   }
+  // Si este vale ya había quedado "adentro" de una rendición guardada
+  // (detalle.vales[].id), liberarlo la deja desactualizada -- la rendición
+  // queda con un total que ya no corresponde a lo que el chofer realmente
+  // puede cobrar. No hay forma de prevenirlo (Tesorería no sabe de
+  // rendiciones), así que se marca para que Planilla avise en vez de
+  // mostrar el número viejo como si nada hubiera pasado.
+  const afectadas = dao.findRecordsByFilter("rendiciones_choferes", "detalle ~ {:needle}", "", 0, 0, { needle: `"id":"${id}"` });
   dao.runInTransaction((txDao) => {
     record.set("usado", false);
     record.set("periodo_desde", "");
@@ -102,6 +119,10 @@ routerAdd("POST", "/api/vales-caja/:id/liberar", (c) => {
       periodo_hasta: "",
       usuario: auth.get("nombre") || auth.get("username") || auth.id,
     }));
+    for (const r of afectadas) {
+      r.set("vales_desactualizados", true);
+      txDao.saveRecord(r);
+    }
     return null;
   });
   return c.json(200, { usado: false });

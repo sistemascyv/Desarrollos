@@ -50,6 +50,7 @@ interface CruceUnidad {
 }
 
 interface RendicionChoferVale {
+  id: string;
   numero: number;
   fecha: string;
   importe: number;
@@ -442,6 +443,7 @@ export function PlanillaChoferesPage() {
       } catch {
         existente = null;
       }
+      const existenteId = existente ? existente.id : undefined;
       if (existente) {
         const detalleExistente = existente.detalle as { generadoPor?: string } | null;
         const ok = await confirm(
@@ -451,13 +453,29 @@ export function PlanillaChoferesPage() {
           'Reemplazar rendición',
         );
         if (!ok) return;
+      } else {
+        // Rangos que se superponen con otra rendición ya guardada del mismo
+        // chofer (sin ser el mismo rango exacto, que ya se cubre arriba) --
+        // mismo riesgo que las vacaciones superpuestas: liquidar dos veces
+        // el mismo tramo de gastos.
+        const solapa = rendicionesGuardadas.filter(
+          (r) => r.id !== existenteId && desde <= r.periodo_hasta && hasta >= r.periodo_desde
+        );
+        if (solapa.length) {
+          const detalle = solapa.map((r) => `${fechaSola(r.periodo_desde)} a ${fechaSola(r.periodo_hasta)}`).join(', ');
+          const ok = await confirm(
+            `Este chofer ya tiene una rendición guardada que se superpone con este período (${detalle}). ¿Guardar igual?`,
+            'Período superpuesto',
+          );
+          if (!ok) return;
+        }
       }
       const valesUsados = valesDisponibles.filter((v) => valesTildados.has(v.id));
       const generadoPor = usuario?.nombre || usuario?.username || '';
       const detalle: RendicionDetalle = {
         choferNombre,
         tramos,
-        vales: valesUsados.map((v) => ({ numero: v.numero, fecha: v.fecha, importe: v.importe, observacion: v.observacion1 || '' })),
+        vales: valesUsados.map((v) => ({ id: v.id, numero: v.numero, fecha: v.fecha, importe: v.importe, observacion: v.observacion1 || '' })),
         summary,
         generadoPor,
       };
@@ -936,7 +954,14 @@ export function PlanillaChoferesPage() {
             <tbody>
               {rendicionesGuardadas.map((r) => (
                 <tr key={r.id}>
-                  <td>{fechaSola(r.periodo_desde)} a {fechaSola(r.periodo_hasta)}</td>
+                  <td>
+                    {fechaSola(r.periodo_desde)} a {fechaSola(r.periodo_hasta)}
+                    {r.vales_desactualizados && (
+                      <span className="badge pending" style={{ marginLeft: 6 }} title="Se liberó después un vale que estaba incluido acá -- el total puede no corresponder más.">
+                        vales desactualizados
+                      </span>
+                    )}
+                  </td>
                   <td className="num">{money(r.total_a_liquidar)}</td>
                   <td>{r.guardado_por || '—'} · {fechaHora(r.updated)}</td>
                   <td><button className="small secondary" onClick={() => setDetalleRendicion(r)}>Ver detalle</button></td>
@@ -981,6 +1006,11 @@ function DetalleRendicion({ d }: { d: RendicionDetalle }) {
   }
   return (
     <>
+      {d.summary.incompleto && (
+        <div className="badge pending" style={{ marginBottom: 10, display: 'inline-block' }}>
+          ATENCIÓN: esta rendición se guardó con el cálculo incompleto{d.summary.avisoAlargue}{d.summary.avisoViaticos}
+        </div>
+      )}
       <div className="summary-grid summary-grid-compact" style={{ marginBottom: 14 }}>
         <div className="stat"><div className="lbl">Total vales</div><div className="val">{money(d.summary.totalVales)}</div></div>
         <div className="stat"><div className="lbl">Total gastos</div><div className="val">{money(d.summary.totalGastos)}</div></div>
