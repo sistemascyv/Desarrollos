@@ -3,6 +3,7 @@ import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import type { Chofer, Tramo } from '../../types';
 import { isoDate } from '../../lib/format';
+import { filasDeTablaHtml } from '../../lib/excelDisfrazado';
 import { HistorialReportes } from './HistorialReportes';
 
 // Forma común para un viaje con datos de combustible, venga de la base
@@ -107,19 +108,12 @@ function filaDesdeCeldas(c: string[], idx: IndicesColumnas): Movimiento | null {
 // extensión .xls — mismo truco que AlertasDeStock.xls, se parsea con
 // DOMParser nativo, sin depender de ninguna librería.
 function parseHtmlDisfrazado(html: string): { movimientos: Movimiento[]; filasDescartadas: number } {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const table = doc.querySelector('table');
-  if (!table) throw new Error('No se encontró ninguna tabla en el archivo.');
-  const filas = [...table.querySelectorAll('tr')];
-  if (filas.length < 2) throw new Error('La tabla no tiene datos.');
-  const headers = [...filas[0].querySelectorAll('th,td')].map((x) => x.textContent?.trim() || '');
+  const { headers, rows } = filasDeTablaHtml(html);
   const idx = indicesDeHeader(headers);
   if (idx.cm < 0 || idx.km < 0) throw new Error('No se reconocen las columnas esperadas (Camion, KmRecorridos, LitrosConsumidos...).');
   const out: Movimiento[] = [];
   let filasDescartadas = 0;
-  for (let i = 1; i < filas.length; i++) {
-    const celdas = [...filas[i].querySelectorAll('td')].map((x) => x.textContent?.trim() || '');
-    if (celdas.length === 0) continue;
+  for (const celdas of rows) {
     const m = filaDesdeCeldas(celdas, idx);
     if (m) out.push(m); else filasDescartadas++;
   }

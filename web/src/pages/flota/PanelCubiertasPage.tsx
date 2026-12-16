@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { pb } from '../../lib/pb';
+import { filasDeTablaHtml } from '../../lib/excelDisfrazado';
 import { HistorialReportes } from './HistorialReportes';
 
 // No hay todavía una colección de cubiertas en el sistema — este panel
@@ -144,20 +145,12 @@ interface Parseado {
 // DOMParser nativo, sin depender de ninguna librería. No trae historial
 // detallado (es una sola tabla), solo la hoja de cubiertas.
 function parseHtmlDisfrazado(html: string): Parseado {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const table = doc.querySelector('table');
-  if (!table) throw new Error('No se encontró ninguna tabla en el archivo.');
-  const filas = [...table.querySelectorAll('tr')];
-  if (filas.length < 2) throw new Error('La tabla no tiene datos.');
-  const headers = [...filas[0].querySelectorAll('th,td')].map((x) => x.textContent?.trim() || '');
-  const rows: Record<string, string>[] = [];
-  for (let i = 1; i < filas.length; i++) {
-    const celdas = [...filas[i].querySelectorAll('td')].map((x) => x.textContent?.trim() || '');
-    if (celdas.length === 0) continue;
+  const { headers, rows: celdas } = filasDeTablaHtml(html);
+  const rows: Record<string, string>[] = celdas.map((c) => {
     const row: Record<string, string> = {};
-    headers.forEach((h, j) => { row[h] = celdas[j] ?? ''; });
-    rows.push(row);
-  }
+    headers.forEach((h, j) => { row[h] = c[j] ?? ''; });
+    return row;
+  });
   const cubiertas = normalizar(rows);
   if (cubiertas.length === 0) throw new Error('No se reconocieron columnas de cubiertas (Marca, Modelo, Kilometraje...). ¿Es el reporte correcto?');
   return { cubiertas, historial: [], filasDescartadas: rows.length - cubiertas.length };
