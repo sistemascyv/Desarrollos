@@ -161,6 +161,10 @@ export function CotizadorPage() {
     const limpio = clienteNuevoCuit.trim();
     setClienteNuevoAviso('');
     setClienteNuevoCoincide(false);
+    // Si el CUIT anterior ya había autocompletado un nombre, no dejarlo
+    // pegado: sin este reseteo, buscar un CUIT sin datos en ARCA guarda el
+    // nombre del cliente anterior con el CUIT nuevo.
+    setClienteNombreNuevo('');
     if (!limpio) return;
     if (!esCuitValido(limpio)) { toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn'); return; }
     setClienteNuevoBuscando(true);

@@ -17,6 +17,9 @@ export function ClientesTab({ version, onChanged }: { version: number; onChanged
   async function buscarCuit() {
     const limpio = cuit.trim();
     setAvisoArca('');
+    // Mismo cuidado que en el Cotizador: no dejar pegado el nombre de un
+    // CUIT buscado antes si este nuevo no tiene datos en ARCA.
+    setNombre('');
     if (!limpio) return;
     if (!esCuitValido(limpio)) { toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn'); return; }
 
