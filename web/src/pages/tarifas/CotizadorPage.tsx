@@ -212,14 +212,15 @@ export function CotizadorPage() {
     }
     return calcularItemFrioCongelado(filasCategoria, p.kilos);
   });
-  // Invalido por 3 motivos distintos: un numero mal escrito, un Valor
-  // Declarado cargado sin Kilos/Mts3 (probable error de carga -- no hay
-  // nada que asegurar si no hay carga), o que no matchea ninguna banda
-  // del Cuadro Tarifario (incluye "Por Kg" sin Kilos). Una fila vacia
-  // (sin nada cargado) nunca cuenta como invalida, se ignora.
+  // Invalido por 4 motivos distintos: un numero mal escrito, un Valor
+  // Declarado o Bultos cargado sin Kilos/Mts3 (probable error de carga --
+  // no hay nada que asegurar ni que tarifar si no hay peso/volumen), o que
+  // no matchea ninguna banda del Cuadro Tarifario (incluye "Por Kg" sin
+  // Kilos). Una fila vacia (sin nada cargado) nunca cuenta como invalida,
+  // se ignora.
   const hayItemInvalido = itemsParseados.some((p, i) => {
     if (p.invalido) return true;
-    if (!p.tieneCarga) return p.valorDeclarado > 0;
+    if (!p.tieneCarga) return p.valorDeclarado > 0 || p.bultos > 0;
     return itemsCalculados[i] === null;
   });
   const itemsValidos = itemsParseados
@@ -474,7 +475,7 @@ export function CotizadorPage() {
               {items.map((it, i) => {
                 const calc = itemsCalculados[i];
                 const p = itemsParseados[i];
-                const tieneAlgo = p.invalido || p.kilos > 0 || p.m3 > 0;
+                const tieneAlgo = p.invalido || p.kilos > 0 || p.m3 > 0 || p.bultos > 0;
                 return (
                   <tr key={i}>
                     <td><input inputMode="decimal" value={it.kilos} onChange={(e) => actualizarItem(i, 'kilos', e.target.value)} style={{ width: 100 }} /></td>
