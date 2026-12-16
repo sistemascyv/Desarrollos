@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { pb } from './pb';
+import { esErrorDeRed } from './offlineQueue';
 import type { Usuario, Rol } from '../types';
 
 interface AuthContextValue {
@@ -51,15 +52,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     // Los datos del usuario (rol, módulos) quedan cacheados en el navegador
-    // desde el login. Al abrir la app pedimos una versión fresca al servidor
-    // para que los cambios de un admin (agregar/quitar módulos, rol, activo)
-    // se reflejen sin que el usuario tenga que volver a loguearse.
-    pb.collection('usuarios')
-      .authRefresh()
-      .then(() => refetchFullRecord())
-      .catch(() => {
-        pb.authStore.clear();
-      });
+    // desde el login -- se piden frescos al abrir la app Y cada 5 minutos
+    // mientras la pestaña sigue abierta, para que los cambios de un admin
+    // (agregar/quitar módulos, rol, desactivar) se reflejen sin esperar a
+    // que el usuario cierre sesión por su cuenta. authRefresh ya rechaza
+    // (pb_hooks/usuarios.pb.js) si "activo" pasó a false entretanto.
+    function refrescar() {
+      pb.collection('usuarios')
+        .authRefresh()
+        .then(() => refetchFullRecord())
+        .catch((e) => {
+          // Sin conexión (choferes/operadores en ruta, zonas sin señal) esto
+          // también falla -- con error de red no hay que desloguear a nadie
+          // que todavía tiene un token local válido, solo seguir con lo que
+          // ya había en caché, igual que ya hace refetchFullRecord().
+          if (!esErrorDeRed(e)) pb.authStore.clear();
+        });
+    }
+    refrescar();
+    const intervalo = setInterval(refrescar, 5 * 60 * 1000);
+    return () => clearInterval(intervalo);
   }, []);
 
   // auth-refresh y auth-with-password no devuelven los campos tipo "json"

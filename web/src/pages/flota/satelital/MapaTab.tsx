@@ -52,6 +52,16 @@ function iconoParaVehiculo(v: VehiculoPressa): L.DivIcon {
   return iconoCirculo(v.estadoColor ? '#' + v.estadoColor : '#185FA5');
 }
 
+// Pressa reenvía la ÚLTIMA posición conocida aunque la unidad haya dejado
+// de transmitir hace días -- sin esto, un vehículo "fantasma" se dibuja
+// igual que uno activo, y la única pista era la fecha chica dentro del
+// popup (hay que hacer click para verla).
+const HORAS_SIN_REPORTAR_FANTASMA = 3;
+function esFantasma(v: VehiculoPressa): boolean {
+  if (!v.actualizado) return true;
+  return Date.now() / 1000 - v.actualizado > HORAS_SIN_REPORTAR_FANTASMA * 3600;
+}
+
 // Mapa en vivo con Leaflet + OpenStreetMap (sin API key). El mapa se crea
 // una sola vez; en cada actualización se mueven/crean/borran los
 // marcadores en vez de recrear todo, para que no "parpadee" cada minuto.
@@ -134,16 +144,22 @@ function FlotaMapa({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
       if (!coordenadaValida) return;
       vivos.add(v.id);
       try {
-        const popup = `<strong>${v.alias}</strong> (${v.patente})<br>${v.estado || '—'}<br>${num(v.velocidad)} km/h · ${v.direccion || ''}<br><span style="color:#888">${formatoFecha(v.actualizado)}</span>`;
+        const fantasma = esFantasma(v);
+        const avisoFantasma = fantasma
+          ? '<br><strong style="color:var(--err)">⚠ Sin reportar hace más de ' + HORAS_SIN_REPORTAR_FANTASMA + 'h</strong>' : '';
+        const popup = `<strong>${v.alias}</strong> (${v.patente})<br>${v.estado || '—'}<br>${num(v.velocidad)} km/h · ${v.direccion || ''}<br><span style="color:#888">${formatoFecha(v.actualizado)}</span>${avisoFantasma}`;
+        const tooltip = fantasma ? `${v.alias} (sin reportar)` : v.alias;
         let marcador = marcadoresRef.current.get(v.id);
         if (marcador) {
           marcador.setLatLng([v.lat, v.lng]);
           marcador.setIcon(iconoParaVehiculo(v));
+          marcador.setOpacity(fantasma ? 0.4 : 1);
           marcador.setPopupContent(popup);
+          marcador.setTooltipContent(tooltip);
         } else {
-          marcador = L.marker([v.lat, v.lng], { icon: iconoParaVehiculo(v) }).addTo(grupo);
+          marcador = L.marker([v.lat, v.lng], { icon: iconoParaVehiculo(v), opacity: fantasma ? 0.4 : 1 }).addTo(grupo);
           marcador.bindPopup(popup);
-          marcador.bindTooltip(v.alias);
+          marcador.bindTooltip(tooltip);
           marcador.on('click', () => mostrarRecorrido(v));
           marcadoresRef.current.set(v.id, marcador);
         }

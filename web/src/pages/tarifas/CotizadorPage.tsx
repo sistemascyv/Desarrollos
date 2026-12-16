@@ -161,6 +161,10 @@ export function CotizadorPage() {
     const limpio = clienteNuevoCuit.trim();
     setClienteNuevoAviso('');
     setClienteNuevoCoincide(false);
+    // Si el CUIT anterior ya había autocompletado un nombre, no dejarlo
+    // pegado: sin este reseteo, buscar un CUIT sin datos en ARCA guarda el
+    // nombre del cliente anterior con el CUIT nuevo.
+    setClienteNombreNuevo('');
     if (!limpio) return;
     if (!esCuitValido(limpio)) { toast('CUIT inválido (11 dígitos, dígito verificador no coincide).', 'warn'); return; }
     setClienteNuevoBuscando(true);
@@ -208,14 +212,15 @@ export function CotizadorPage() {
     }
     return calcularItemFrioCongelado(filasCategoria, p.kilos);
   });
-  // Invalido por 3 motivos distintos: un numero mal escrito, un Valor
-  // Declarado cargado sin Kilos/Mts3 (probable error de carga -- no hay
-  // nada que asegurar si no hay carga), o que no matchea ninguna banda
-  // del Cuadro Tarifario (incluye "Por Kg" sin Kilos). Una fila vacia
-  // (sin nada cargado) nunca cuenta como invalida, se ignora.
+  // Invalido por 4 motivos distintos: un numero mal escrito, un Valor
+  // Declarado o Bultos cargado sin Kilos/Mts3 (probable error de carga --
+  // no hay nada que asegurar ni que tarifar si no hay peso/volumen), o que
+  // no matchea ninguna banda del Cuadro Tarifario (incluye "Por Kg" sin
+  // Kilos). Una fila vacia (sin nada cargado) nunca cuenta como invalida,
+  // se ignora.
   const hayItemInvalido = itemsParseados.some((p, i) => {
     if (p.invalido) return true;
-    if (!p.tieneCarga) return p.valorDeclarado > 0;
+    if (!p.tieneCarga) return p.valorDeclarado > 0 || p.bultos > 0;
     return itemsCalculados[i] === null;
   });
   const itemsValidos = itemsParseados
@@ -256,6 +261,28 @@ export function CotizadorPage() {
     if (hayNumeroInvalido) { toast('Revisá que el % de Seguro, Cambio de Zona, Contra Reembolso y Taxi-Flet sean números válidos.', 'warn'); return; }
     if (itemsValidos.length === 0) { toast('Cargá al menos un ítem con Kilos o Mts³.', 'warn'); return; }
     if (!totales) { toast('No se pudieron cargar los mínimos por sucursal -- recargá la página e intentá de nuevo.', 'err'); return; }
+
+    // El Cuadro Tarifario cargado al abrir esta pantalla puede haber
+    // quedado viejo si un admin aplicó un aumento mientras la pestaña
+    // seguía abierta (es una SPA, no hay remount). Antes de guardar, se
+    // compara contra el servidor -- si cambió, se recarga y se pide
+    // revisar el total de nuevo en vez de guardar con precios desactualizados.
+    try {
+      const [cuadroFresco, minimosFrescos] = await Promise.all([
+        pb.collection('cuadro_tarifario').getFullList<CuadroTarifarioFila>({ sort: 'rango_kg_desde' }),
+        pb.collection('cuadro_tarifario_minimos').getFullList<CuadroTarifarioMinimos>(),
+      ]);
+      const cambioPrecios = JSON.stringify(cuadroFresco) !== JSON.stringify(filas) || JSON.stringify(minimosFrescos[0] || null) !== JSON.stringify(minimos);
+      if (cambioPrecios) {
+        setFilas(cuadroFresco);
+        setMinimos(minimosFrescos[0] || null);
+        toast('El Cuadro Tarifario se actualizó mientras tenías esta pantalla abierta -- se recargaron los precios. Revisá el total antes de volver a guardar.', 'warn');
+        return;
+      }
+    } catch (e) {
+      toast('No se pudo verificar el Cuadro Tarifario: ' + (e instanceof Error ? e.message : ''), 'err');
+      return;
+    }
 
     setGuardando(true);
     let cot: Cotizacion | null = null;
@@ -470,7 +497,7 @@ export function CotizadorPage() {
               {items.map((it, i) => {
                 const calc = itemsCalculados[i];
                 const p = itemsParseados[i];
-                const tieneAlgo = p.invalido || p.kilos > 0 || p.m3 > 0;
+                const tieneAlgo = p.invalido || p.kilos > 0 || p.m3 > 0 || p.bultos > 0;
                 return (
                   <tr key={i}>
                     <td><input inputMode="decimal" value={it.kilos} onChange={(e) => actualizarItem(i, 'kilos', e.target.value)} style={{ width: 100 }} /></td>

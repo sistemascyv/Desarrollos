@@ -31,8 +31,12 @@ export function LiquidacionAdministrativosSub() {
   useEffect(() => {
     (async () => {
       try {
+        // Sin filtrar por estado: un legajo dado de baja a mitad de mes
+        // sigue necesitando que se le liquiden los días que sí trabajó ese
+        // período -- se lo marca "(baja)" en el combo para no confundirlo
+        // con uno vigente.
         const [todos, choferes] = await Promise.all([
-          pb.collection('fichadas_legajos').getFullList<FichadasLegajo>({ filter: 'estado = true', sort: 'nombre', expand: 'categoria' }),
+          pb.collection('fichadas_legajos').getFullList<FichadasLegajo>({ sort: 'nombre', expand: 'categoria' }),
           pb.collection('choferes').getFullList<Chofer>({ filter: 'activo = true' }),
         ]);
         const legajosDeChofer = new Set(choferes.map((c) => c.legajo).filter(Boolean));
@@ -153,7 +157,7 @@ export function LiquidacionAdministrativosSub() {
           <label>Legajo</label>
           <select value={legajoId} onChange={(e) => setLegajoId(e.target.value)}>
             <option value="">— elegir —</option>
-            {legajos.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
+            {legajos.map((l) => <option key={l.id} value={l.id}>{l.nombre}{l.estado ? '' : ' (baja)'}</option>)}
           </select>
         </div>
         <div className="field">

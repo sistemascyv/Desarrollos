@@ -221,6 +221,14 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
     }
     try {
       await pb.collection('fichadas_legajos').update(idEnBaja, { fecha_baja: fechaBaja, motivo_baja: motivoBaja, estado: false });
+      // Si este legajo es de un chofer, sincronizar choferes.activo -- si
+      // no, el chofer sigue apareciendo "activo" en Planilla/Vale de
+      // Caja/Liquidación de Choferes aunque su legajo ya esté de baja.
+      const chofer = choferes.find((c) => c.legajo === idEnBaja);
+      if (chofer && chofer.activo) {
+        await pb.collection('choferes').update(chofer.id, { activo: false });
+        setChoferes((cur) => cur.map((c) => (c.id === chofer.id ? { ...c, activo: false } : c)));
+      }
       setIdEnBaja(null);
       onChanged();
       toast('Baja registrada.', 'ok');
@@ -277,6 +285,11 @@ function EmpleadosSub({ empresas, horarios, legajos, categorias, onChanged }: { 
       await pb.collection('fichadas_legajos').update(idEnReingreso, {
         fecha_alta: fechaAltaNueva, fecha_baja: null, motivo_baja: null, estado: true,
       });
+      const chofer = choferes.find((c) => c.legajo === idEnReingreso);
+      if (chofer && !chofer.activo) {
+        await pb.collection('choferes').update(chofer.id, { activo: true });
+        setChoferes((cur) => cur.map((c) => (c.id === chofer.id ? { ...c, activo: true } : c)));
+      }
       setIdEnReingreso(null);
       onChanged();
       toast('Reingreso registrado.', 'ok');

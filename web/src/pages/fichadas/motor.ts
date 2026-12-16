@@ -26,6 +26,11 @@ export interface ResultadoDia {
   hN: number;
   hE: number;
   ausente: boolean;
+  // true cuando hay una marca real sin su par (el reloj no registró la
+  // entrada o la salida) -- no es ausencia (la persona sí fichó), pero
+  // "worked" queda en 0 para ese tramo sin ningún aviso visible salvo una
+  // celda vacía. Ver ResultadosTab.tsx.
+  marcaIncompleta: boolean;
   novedad: string;
   causa: string; // '' (no es ausencia), 'Sin Justificar', o una de CAUSAS_AUSENTISMO
 }
@@ -282,6 +287,7 @@ export function procesarPeriodo(params: {
 
       const sinNingunaMarca = paresReales.every((p) => p[0] === null && p[1] === null);
       const ausente = trabaja && sinNingunaMarca && !novedad;
+      const marcaIncompleta = paresReales.some((p) => (p[0] === null) !== (p[1] === null));
       // Un feriado nunca puede aportar causa de ausentismo, aunque exista
       // una fichadas_novedades cargada para ese legajo+fecha (pasa seguido:
       // "Asignar novedad" carga un rango de fechas que puede pisar un
@@ -296,7 +302,7 @@ export function procesarPeriodo(params: {
         nombre: legajo.nombre, dni: legajo.dni || '', area: areaNombre, deposito: depositoDelDia || '—',
         fecha, dia: nombreDia,
         paresEsperados: pares, paresReales,
-        hN, hE, ausente, novedad, causa,
+        hN, hE, ausente, marcaIncompleta, novedad, causa,
       });
     }
     }
@@ -370,6 +376,44 @@ export function parsearTxtReloj(texto: string, nombreArchivo: string): MarcaPars
   return out;
 }
 
+// Dotación por área DURANTE un mes dado (no "hoy"): un reporte de un año
+// pasado tiene que usar la plantilla de personal de ESE mes para calcular
+// los % de horas extra/ausentismo, no la de hoy -- si la empresa creció o
+// achicó desde entonces, el % queda distorsionado para cualquier período
+// que no sea el actual. "Activo durante el mes" = tuvo al menos un día de
+// esa etapa dentro de [inicioMes, finMes], para no perder del denominador
+// a quien entró o se fue a mitad de mes.
+export function dotacionPorAreaEnMes(
+  legajos: FichadasLegajo[],
+  historial: HistorialLegajo[],
+  inicioMes: string,
+  finMes: string,
+  empresaNombrePorId: Map<string, string>,
+): Map<string, number> {
+  const historialPorLegajo = new Map<string, HistorialLegajo[]>();
+  historial.forEach((h) => {
+    if (!historialPorLegajo.has(h.legajo)) historialPorLegajo.set(h.legajo, []);
+    historialPorLegajo.get(h.legajo)!.push(h);
+  });
+  function activoEnElMes(legajo: FichadasLegajo): boolean {
+    const historialDeEste = historialPorLegajo.get(legajo.id) || [];
+    const activoEnAlgunaEtapaVieja = historialDeEste.some((h) => {
+      const alta = h.fecha_alta || '0000-01-01';
+      return alta <= finMes && h.fecha_baja >= inicioMes;
+    });
+    if (activoEnAlgunaEtapaVieja) return true;
+    const alta = legajo.fecha_alta || '0000-01-01';
+    return alta <= finMes && (!legajo.fecha_baja || legajo.fecha_baja >= inicioMes);
+  }
+  const mapa = new Map<string, number>();
+  legajos.filter(activoEnElMes).forEach((l) => {
+    const nombreArea = l.empresa ? empresaNombrePorId.get(l.empresa) : undefined;
+    if (!nombreArea) return;
+    mapa.set(nombreArea, (mapa.get(nombreArea) || 0) + 1);
+  });
+  return mapa;
+}
+
 // ---------- Estadística de Horas Extras (agrupado por área y mes) ----------
 
 export interface EstadisticaAreaMes {
@@ -390,11 +434,14 @@ export interface FilaEstadisticaArea {
 export function calcularEstadisticaHorasExtras(params: {
   resultados: ResultadoDia[];
   areas: string[]; // nombres de área a incluir, en el orden a mostrar
-  dotacionPorArea: Map<string, number>;
+  legajos: FichadasLegajo[];
+  historial: HistorialLegajo[];
+  empresaNombrePorId: Map<string, string>;
+  anio: number;
   horasPosiblesMensuales: number;
   mesesTranscurridos?: number; // 1-12, cantidad de meses sobre los que promediar; default 12 (año completo)
 }): { filas: FilaEstadisticaArea[]; total: FilaEstadisticaArea } {
-  const { resultados, areas, dotacionPorArea, horasPosiblesMensuales, mesesTranscurridos = 12 } = params;
+  const { resultados, areas, legajos, historial, empresaNombrePorId, anio, horasPosiblesMensuales, mesesTranscurridos = 12 } = params;
 
   const hsPorAreaMes = new Map<string, number[]>(); // minutos acumulados
   areas.forEach((a) => hsPorAreaMes.set(a, new Array(12).fill(0)));
@@ -408,8 +455,21 @@ export function calcularEstadisticaHorasExtras(params: {
     hsPorAreaMes.get(r.area)![mesIndex] += r.hE;
   });
 
-  function calcularFila(area: string, dotacion: number, minutosPorMes: number[]): FilaEstadisticaArea {
+  // Dotación de CADA mes del año consultado, no la de hoy (ver
+  // dotacionPorAreaEnMes). Meses futuros (año en curso todavía no
+  // transcurrido) quedan en 0, igual que ya hace calcularEstadisticaRotacion.
+  const dotacionPorAreaPorMes: Map<string, number>[] = [];
+  for (let m = 0; m < 12; m++) {
+    if (m >= mesesTranscurridos) { dotacionPorAreaPorMes.push(new Map()); continue; }
+    const inicioMes = `${anio}-${String(m + 1).padStart(2, '0')}-01`;
+    const ultimoDia = new Date(Date.UTC(anio, m + 1, 0)).getUTCDate();
+    const finMes = `${anio}-${String(m + 1).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`;
+    dotacionPorAreaPorMes.push(dotacionPorAreaEnMes(legajos, historial, inicioMes, finMes, empresaNombrePorId));
+  }
+
+  function calcularFila(area: string, dotacionPorMes: number[], minutosPorMes: number[]): FilaEstadisticaArea {
     const meses: EstadisticaAreaMes[] = minutosPorMes.map((min, i) => {
+      const dotacion = dotacionPorMes[i] || 0;
       const hs = min / 60;
       const hsTotalMes = hsTotalPorMesMin[i] / 60;
       const porcentaje = dotacion > 0 ? hs / (dotacion * horasPosiblesMensuales) : 0;
@@ -421,15 +481,17 @@ export function calcularEstadisticaHorasExtras(params: {
     return { area, meses, promedioHs, totalHs };
   }
 
-  const filas = areas.map((area) => calcularFila(area, dotacionPorArea.get(area) || 0, hsPorAreaMes.get(area) || new Array(12).fill(0)));
+  const filas = areas.map((area) =>
+    calcularFila(area, dotacionPorAreaPorMes.map((m) => m.get(area) || 0), hsPorAreaMes.get(area) || new Array(12).fill(0))
+  );
 
-  const dotacionTotal = areas.reduce((acc, area) => acc + (dotacionPorArea.get(area) || 0), 0);
   const minutosPorMesTotal = new Array(12).fill(0);
   areas.forEach((area) => {
     const arr = hsPorAreaMes.get(area) || [];
     arr.forEach((min, i) => { minutosPorMesTotal[i] += min; });
   });
-  const total = calcularFila('TOTAL', dotacionTotal, minutosPorMesTotal);
+  const dotacionTotalPorMes = dotacionPorAreaPorMes.map((m) => Array.from(m.values()).reduce((a, b) => a + b, 0));
+  const total = calcularFila('TOTAL', dotacionTotalPorMes, minutosPorMesTotal);
 
   return { filas, total };
 }
@@ -455,7 +517,11 @@ function horasEsperadasDelDia(r: ResultadoDia): number {
 
 export function calcularEstadisticaAusentismo(params: {
   resultados: ResultadoDia[];
-  dotacionTotal: number;
+  // Dotación total DE CADA MES (12 posiciones, no un número fijo) -- un
+  // reporte de un año pasado se mide contra la plantilla de ESE mes, no la
+  // de hoy. Ver dotacionPorAreaEnMes / el total que arma
+  // calcularEstadisticaHorasExtras.
+  dotacionTotalPorMes: number[];
   horasPosiblesMensuales: number;
   mesesTranscurridos?: number;
   // Última fecha con fichadas reales importadas (el .txt del reloj se sube
@@ -464,7 +530,7 @@ export function calcularEstadisticaAusentismo(params: {
   // ausentismo, es que todavía no se cargó el archivo del reloj.
   ultimaFechaConDatos?: string;
 }): { filas: FilaEstadisticaCausa[]; total: FilaEstadisticaCausa } {
-  const { resultados, dotacionTotal, horasPosiblesMensuales, mesesTranscurridos = 12, ultimaFechaConDatos } = params;
+  const { resultados, dotacionTotalPorMes, horasPosiblesMensuales, mesesTranscurridos = 12, ultimaFechaConDatos } = params;
   const causas = [...CAUSAS_AUSENTISMO, CAUSA_SIN_JUSTIFICAR];
 
   const horasPorCausaMes = new Map<string, number[]>();
@@ -479,8 +545,9 @@ export function calcularEstadisticaAusentismo(params: {
   });
 
   function calcularFila(causa: string, horasPorMes: number[]): FilaEstadisticaCausa {
-    const meses: EstadisticaCausaMes[] = horasPorMes.map((horas) => {
-      const porcentaje = dotacionTotal > 0 ? horas / (dotacionTotal * horasPosiblesMensuales) : 0;
+    const meses: EstadisticaCausaMes[] = horasPorMes.map((horas, i) => {
+      const dotacion = dotacionTotalPorMes[i] || 0;
+      const porcentaje = dotacion > 0 ? horas / (dotacion * horasPosiblesMensuales) : 0;
       return { horas, porcentaje };
     });
     const totalHoras = meses.reduce((a, m) => a + m.horas, 0);

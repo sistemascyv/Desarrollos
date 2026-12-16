@@ -415,6 +415,7 @@ export interface RendicionChofer extends BaseRecord {
   // ReporteArchivo.datos: json sin tipar, se castea al tipo real donde se lee.
   detalle: unknown;
   guardado_por?: string;
+  vales_desactualizados?: boolean;
   expand?: { chofer?: Chofer };
 }
 

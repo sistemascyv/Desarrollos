@@ -136,6 +136,7 @@ function parseHistorial(hoja: Element): RecapEvento[] {
 interface Parseado {
   cubiertas: Cubierta[];
   historial: RecapEvento[];
+  filasDescartadas: number;
 }
 
 // El export legacy es HTML con extensión .xls (mismo truco que
@@ -159,7 +160,7 @@ function parseHtmlDisfrazado(html: string): Parseado {
   }
   const cubiertas = normalizar(rows);
   if (cubiertas.length === 0) throw new Error('No se reconocieron columnas de cubiertas (Marca, Modelo, Kilometraje...). ¿Es el reporte correcto?');
-  return { cubiertas, historial: [] };
+  return { cubiertas, historial: [], filasDescartadas: rows.length - cubiertas.length };
 }
 
 // El export real de Cubiertas resultó ser otro formato legacy: XML de
@@ -192,7 +193,7 @@ function parseSpreadsheetXml(xml: string): Parseado {
 
   const hojaHistorial = hojas.find((h) => /historial/i.test(h.getAttribute('ss:Name') || ''));
   const historial = hojaHistorial ? parseHistorial(hojaHistorial) : [];
-  return { cubiertas, historial };
+  return { cubiertas, historial, filasDescartadas: rows.length - cubiertas.length };
 }
 
 export function PanelCubiertasPage() {
@@ -200,6 +201,7 @@ export function PanelCubiertasPage() {
   const [historial, setHistorial] = useState<RecapEvento[]>([]);
   const [nombreArchivo, setNombreArchivo] = useState('');
   const [errorArchivo, setErrorArchivo] = useState('');
+  const [avisoFilasDescartadas, setAvisoFilasDescartadas] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [historialKey, setHistorialKey] = useState(0);
@@ -212,11 +214,12 @@ export function PanelCubiertasPage() {
 
   async function handleFile(file: File) {
     setErrorArchivo('');
+    setAvisoFilasDescartadas(0);
     try {
       const buf = await file.arrayBuffer();
       const inicio = new TextDecoder().decode(new Uint8Array(buf.slice(0, 500))).trim().toLowerCase();
       const texto = new TextDecoder('utf-8').decode(buf);
-      let parsed: { cubiertas: Cubierta[]; historial: RecapEvento[] };
+      let parsed: Parseado;
       if (inicio.startsWith('<?xml') || inicio.includes('office:spreadsheet')) {
         parsed = parseSpreadsheetXml(texto);
       } else if (inicio.startsWith('<') || inicio.includes('<html') || inicio.includes('<table')) {
@@ -227,6 +230,7 @@ export function PanelCubiertasPage() {
       setCubiertas(parsed.cubiertas);
       setHistorial(parsed.historial);
       setNombreArchivo(file.name);
+      setAvisoFilasDescartadas(parsed.filasDescartadas);
       // Si el archivo trae historial real de recapados, precargamos el
       // precio de recapado con la mediana real pagada en el último año
       // del archivo (por la inflación, mezclar con precios viejos
@@ -262,6 +266,7 @@ export function PanelCubiertasPage() {
     setHistorial([]);
     setNombreArchivo('');
     setErrorArchivo('');
+    setAvisoFilasDescartadas(0);
   }
 
   const {
@@ -525,6 +530,12 @@ export function PanelCubiertasPage() {
             <div className="period-bar" style={{ marginTop: 10 }}>
               <div className="info"><strong>{nombreArchivo}</strong> · {total} cubiertas leídas</div>
               <button className="reset" onClick={limpiar}>Quitar archivo</button>
+            </div>
+          )}
+          {avisoFilasDescartadas > 0 && (
+            <div className="hint" style={{ color: 'var(--warn)', marginTop: 6 }}>
+              Atención: se ignoraron {avisoFilasDescartadas} fila{avisoFilasDescartadas === 1 ? '' : 's'} del archivo
+              (sin marca reconocible) -- las estadísticas de abajo no las incluyen.
             </div>
           )}
         </div>

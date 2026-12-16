@@ -44,6 +44,12 @@ routerAdd("POST", "/api/usuarios/:id/cambiar-password", (c) => {
     throw new NotFoundError("Usuario no encontrado.");
   }
   record.setPassword(nueva);
+  // Sin esto, los tokens ya emitidos del usuario afectado (otra pestaña,
+  // otro dispositivo) seguían funcionando normalmente hasta que expiraran
+  // solos -- el formulario estándar de PocketBase sí lo hace al cambiar
+  // contraseña, pero este endpoint bypassea ese formulario a propósito
+  // (ver comentario arriba).
+  record.refreshTokenKey();
   dao.saveRecord(record);
   return c.json(200, { ok: true });
 });

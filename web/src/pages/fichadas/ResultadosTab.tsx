@@ -347,6 +347,14 @@ function FilaResultado({ r, onRecargar }: { r: ResultadoDia; onRecargar: () => v
               <button className="small secondary" onClick={() => setModo('novedad')}>Asignar novedad</button>
             </>
           )
+          : r.marcaIncompleta
+          ? (
+            <>
+              <span className="tag tag-ausente" title="El reloj registró entrada o salida, pero no las dos -- 0 horas sin que sea una ausencia real.">MARCA INCOMPLETA</span>{' '}
+              <button className="small secondary" onClick={() => setModo('horario')}>Cargar horario</button>{' '}
+              <button className="small secondary" onClick={() => setModo('novedad')}>Asignar novedad</button>
+            </>
+          )
           : (r.novedad || '—')}
       </td>
     </tr>
