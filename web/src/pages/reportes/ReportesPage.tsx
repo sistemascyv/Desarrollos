@@ -129,16 +129,9 @@ export function ReportesPage() {
       const legajosParaCalculo = legajosTodos.map((l) => ((l.estado || l.fecha_baja) ? l : { ...l, horas_extra_fijas: null }));
       const { resultados } = procesarPeriodo({ legajos: legajosParaCalculo, marcas, novedades, feriados, historial, vacaciones, empresaNombrePorId, desde, hasta });
 
-      const dotacionPorArea = new Map<string, number>();
-      legajosTodos.filter((l) => l.estado).forEach((l) => {
-        const nombreArea = l.empresa ? empresaNombrePorId.get(l.empresa) : undefined;
-        if (!nombreArea) return;
-        dotacionPorArea.set(nombreArea, (dotacionPorArea.get(nombreArea) || 0) + 1);
-      });
-      const dotacionTotal = Array.from(dotacionPorArea.values()).reduce((a, b) => a + b, 0);
-
       const { filas: fHE, total: tHE } = calcularEstadisticaHorasExtras({
-        resultados, areas: empresas.map((e) => e.nombre), dotacionPorArea, horasPosiblesMensuales: n, mesesTranscurridos,
+        resultados, areas: empresas.map((e) => e.nombre), legajos: legajosTodos, historial, empresaNombrePorId, anio,
+        horasPosiblesMensuales: n, mesesTranscurridos,
       });
       setFilasHorasExtras(fHE);
       setTotalHorasExtras(tHE);
@@ -146,8 +139,11 @@ export function ReportesPage() {
       const ultimaConDatos = marcas.length ? marcas.reduce((max, m) => (m.fecha > max ? m.fecha : max), marcas[0].fecha) : null;
       setUltimaFechaConDatos(ultimaConDatos);
 
+      // Misma dotación por mes que ya calculó la fila TOTAL de horas extra
+      // -- no recalcularla de nuevo.
+      const dotacionTotalPorMes = tHE.meses.map((m) => m.dotacion);
       const { filas: fAus, total: tAus } = calcularEstadisticaAusentismo({
-        resultados, dotacionTotal, horasPosiblesMensuales: n, mesesTranscurridos,
+        resultados, dotacionTotalPorMes, horasPosiblesMensuales: n, mesesTranscurridos,
         ultimaFechaConDatos: ultimaConDatos || undefined,
       });
       setFilasAusentismo(fAus);
