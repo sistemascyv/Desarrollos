@@ -13,9 +13,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
 
-  const rawModulos = auth.get("modulos");
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneAcceso = auth.get("rol") === "admin" || modulosTexto.indexOf("flota_posicion") !== -1;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, "flota_posicion");
   if (!tieneAcceso) {
     return c.json(403, { message: "No tenés acceso al módulo de Posición de Flota." });
   }

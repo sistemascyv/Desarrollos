@@ -16,11 +16,7 @@ routerAdd("GET", "/api/deudores/bcra/:cuit", (c) => {
     return c.json(403, { message: "No tenés acceso al módulo de Central de Deudores." });
   }
 
-  // Ver pb_hooks/cheques.pb.js: auth.get("modulos") da los bytes crudos
-  // del JSON guardado, no el array ya interpretado — hay que decodificar.
-  const rawModulos = auth.get("modulos");
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneAcceso = auth.get("rol") === "admin" || modulosTexto.indexOf("central_deudores") !== -1;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, "central_deudores");
   if (!tieneAcceso) {
     return c.json(403, { message: "No tenés acceso al módulo de Central de Deudores." });
   }

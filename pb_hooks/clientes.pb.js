@@ -21,13 +21,11 @@
 routerAdd("GET", "/api/clientes/arca/:cuit", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
-  // auth.get("modulos") da los bytes crudos (no un array de strings real) en
-  // este runtime -- mismo hack de decodificación ya usado en cheques.pb.js/
-  // deudores.pb.js/fichadas.pb.js/km_real.pb.js/pressa.pb.js/vales_caja.pb.js.
-  const rawModulos = auth ? auth.get("modulos") : null;
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneModulo = auth && (auth.get("rol") === "admin" || modulosTexto.indexOf("clientes") !== -1 || modulosTexto.indexOf("cotizador") !== -1);
-  if (!tieneModulo) {
+  // Chequeo de modulos: pb_hooks/_lib_modulos.js, via require() (ver el
+  // mismo comentario en pressa.pb.js sobre por que no es una funcion
+  // top-level de este archivo).
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, ["clientes", "cotizador"]);
+  if (!tieneAcceso) {
     return c.json(403, { message: "No tenés acceso a esta función." });
   }
 

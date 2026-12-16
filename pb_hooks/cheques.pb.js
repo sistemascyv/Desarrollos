@@ -42,26 +42,16 @@ onRecordBeforeUpdateRequest((e) => {
 }, "cheques");
 
 routerAdd("GET", "/api/cheques/bcra/:cuit", (c) => {
-  // El chequeo de acceso va inline (no como función aparte arriba del
-  // archivo): PocketBase corre el callback de routerAdd en un contexto
-  // que no siempre tiene visibilidad de funciones declaradas fuera de él
-  // ("ReferenceError: ... is not defined" en producción con una función
-  // separada), así que toda la lógica del handler vive acá adentro.
+  // El chequeo de modulos vive en pb_hooks/_lib_modulos.js, cargado via
+  // require() (probado primero en vales_caja.pb.js) -- una función
+  // top-level en este MISMO archivo, llamada desde dentro de este
+  // routerAdd, tiraba "ReferenceError: ... is not defined" en producción.
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
   if (!auth) {
     return c.json(403, { message: "No tenés acceso al módulo de Control de Cheques." });
   }
-
-  // auth.get("modulos") (campo "json") no devuelve el array ya
-  // interpretado acá adentro: devuelve los bytes crudos del JSON
-  // guardado, uno por uno, como array de números (confirmado con debug:
-  // [91,34,99,111,...] es exactamente la lista de códigos ASCII de
-  // '["control_cheques"]' letra por letra). Hay que decodificar esos
-  // bytes a texto antes de poder buscar el módulo adentro.
-  const rawModulos = auth.get("modulos");
-  const modulosTexto = (Array.isArray(rawModulos) ? String.fromCharCode.apply(null, rawModulos) : JSON.stringify(rawModulos || [])).toLowerCase();
-  const tieneAcceso = auth.get("rol") === "admin" || modulosTexto.indexOf("control_cheques") !== -1;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, "control_cheques");
   if (!tieneAcceso) {
     return c.json(403, { message: "No tenés acceso al módulo de Control de Cheques." });
   }
