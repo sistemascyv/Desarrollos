@@ -26,6 +26,11 @@ export interface ResultadoDia {
   hN: number;
   hE: number;
   ausente: boolean;
+  // true cuando hay una marca real sin su par (el reloj no registró la
+  // entrada o la salida) -- no es ausencia (la persona sí fichó), pero
+  // "worked" queda en 0 para ese tramo sin ningún aviso visible salvo una
+  // celda vacía. Ver ResultadosTab.tsx.
+  marcaIncompleta: boolean;
   novedad: string;
   causa: string; // '' (no es ausencia), 'Sin Justificar', o una de CAUSAS_AUSENTISMO
 }
@@ -282,6 +287,7 @@ export function procesarPeriodo(params: {
 
       const sinNingunaMarca = paresReales.every((p) => p[0] === null && p[1] === null);
       const ausente = trabaja && sinNingunaMarca && !novedad;
+      const marcaIncompleta = paresReales.some((p) => (p[0] === null) !== (p[1] === null));
       // Un feriado nunca puede aportar causa de ausentismo, aunque exista
       // una fichadas_novedades cargada para ese legajo+fecha (pasa seguido:
       // "Asignar novedad" carga un rango de fechas que puede pisar un
@@ -296,7 +302,7 @@ export function procesarPeriodo(params: {
         nombre: legajo.nombre, dni: legajo.dni || '', area: areaNombre, deposito: depositoDelDia || '—',
         fecha, dia: nombreDia,
         paresEsperados: pares, paresReales,
-        hN, hE, ausente, novedad, causa,
+        hN, hE, ausente, marcaIncompleta, novedad, causa,
       });
     }
     }
