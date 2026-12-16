@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { pb } from '../../lib/pb';
+import { mensajeDeError } from '../../lib/offlineQueue';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
 import { fechaHora } from '../../lib/format';
@@ -103,6 +104,15 @@ export function BotTarifasPage() {
 
     const token = pb.authStore.token;
     if (!token) { toast('Tu sesión no tiene token válido — recargá la página e iniciá sesión de nuevo.', 'err'); return; }
+    // Traba server-side: sin esto, recargar la pestaña y volver a tocar
+    // "Actualizar tarifas" dispara el bot dos veces en paralelo, duplicando
+    // el aumento (el bot aplica el % de forma relativa).
+    try {
+      await pb.send('/api/tarifas-bot/iniciar', { method: 'POST' });
+    } catch (e) {
+      toast(mensajeDeError(e), 'err');
+      return;
+    }
     const url = `bottarifas://ejecutar?porcentaje=${encodeURIComponent(limpio)}&token=${encodeURIComponent(token)}&pbUrl=${encodeURIComponent(pb.baseUrl)}`;
     // Dejamos que lo dispare un click real del usuario sobre un <a href>,
     // en vez de hacerlo nosotros por JS (location.href o un iframe): un
