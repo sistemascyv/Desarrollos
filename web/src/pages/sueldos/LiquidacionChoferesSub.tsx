@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { NOMBRES_MESES, fechaHora } from '../../lib/format';
-import { basicoVigente } from '../fichadas/motor';
+import { basicoVigente, calcularAntiguedadPctLiquidacion } from '../fichadas/motor';
 import type { Chofer, Tramo, SueldosBasicoHistorial, SueldosTarifaViaje, FichadasFeriado, SueldosLiquidacion } from '../../types';
 
 const NOMBRE_TARIFA_KM = 'Kilometros recorridos (por km)';
@@ -23,6 +23,8 @@ export interface ItemVariable {
 export interface ResultadoLiquidacionChofer {
   basico: number;
   categoriaNombre: string;
+  antiguedadPct: number;
+  montoAntiguedad: number;
   items: ItemVariable[];
   cydManual: number;
   variable: number;
@@ -69,6 +71,8 @@ export function LiquidacionChoferesSub() {
       if (!legajo) { setAviso('Este chofer todavía no tiene un legajo vinculado (Personal → Choferes).'); return; }
       const categoria = legajo.expand?.categoria;
       if (!categoria) { setAviso('El legajo vinculado no tiene una categoría de convenio asignada (Personal → Empleados).'); return; }
+      if (!legajo.fecha_alta) { setAviso('Este legajo no tiene fecha de alta cargada (Personal → Empleados).'); return; }
+      const antiguedadPct = calcularAntiguedadPctLiquidacion(legajo.fecha_alta, Number(anio))!;
 
       const [tarifas, feriados, tramos, historialBasico] = await Promise.all([
         pb.collection('sueldos_tarifas_viaje').getFullList<SueldosTarifaViaje>(),
@@ -119,7 +123,8 @@ export function LiquidacionChoferesSub() {
       }
 
       const variable = items.reduce((acc, i) => acc + i.monto, 0) + cydManual;
-      const bruto = basico + variable;
+      const montoAntiguedad = basico * (antiguedadPct / 100);
+      const bruto = basico + montoAntiguedad + variable;
 
       const descuentosDef: { label: string; pct: number }[] = [
         { label: 'Jubilación', pct: categoria.pct_jubilacion },
@@ -133,7 +138,7 @@ export function LiquidacionChoferesSub() {
       const totalDescuentos = descuentos.reduce((acc, d) => acc + d.monto, 0);
       const neto = bruto - totalDescuentos;
 
-      setResultado({ basico, categoriaNombre: categoria.nombre, items, cydManual, variable, bruto, descuentos, totalDescuentos, neto });
+      setResultado({ basico, categoriaNombre: categoria.nombre, antiguedadPct, montoAntiguedad, items, cydManual, variable, bruto, descuentos, totalDescuentos, neto });
       setPeriodoCalculado(mesStr);
       setLegajoIdCalculado(legajo.id);
       try {
@@ -179,8 +184,7 @@ export function LiquidacionChoferesSub() {
   return (
     <div className="card">
       <div className="hint">
-        Básico + variable (km, permanencia, cruce de frontera, Aguas y Gaseosas, feriados trabajados, CyD manual) − descuentos = neto.
-        No incluye antigüedad todavía.
+        Básico + antigüedad + variable (km, permanencia, cruce de frontera, Aguas y Gaseosas, feriados trabajados, CyD manual) − descuentos = neto.
       </div>
       <div className="row" style={{ marginTop: 10 }}>
         <div className="field" style={{ minWidth: 220 }}>
@@ -209,6 +213,7 @@ export function LiquidacionChoferesSub() {
         <div style={{ marginTop: 16 }}>
           <div className="summary-grid summary-grid-compact" style={{ marginBottom: 14 }}>
             <div className="stat"><div className="lbl">Básico ({resultado.categoriaNombre})</div><div className="val">{resultado.basico.toLocaleString('es-AR')}</div></div>
+            <div className="stat"><div className="lbl">Antigüedad ({resultado.antiguedadPct}%)</div><div className="val">{resultado.montoAntiguedad.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Variable</div><div className="val">{resultado.variable.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Bruto</div><div className="val">{resultado.bruto.toLocaleString('es-AR')}</div></div>
             <div className="stat"><div className="lbl">Neto</div><div className="val">{resultado.neto.toLocaleString('es-AR')}</div></div>
