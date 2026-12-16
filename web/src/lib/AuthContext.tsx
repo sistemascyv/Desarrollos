@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { pb } from './pb';
+import { esErrorDeRed } from './offlineQueue';
 import type { Usuario, Rol } from '../types';
 
 interface AuthContextValue {
@@ -57,8 +58,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pb.collection('usuarios')
       .authRefresh()
       .then(() => refetchFullRecord())
-      .catch(() => {
-        pb.authStore.clear();
+      .catch((e) => {
+        // Sin conexión (choferes/operadores en ruta, zonas sin señal) esto
+        // también falla -- con error de red no hay que desloguear a nadie
+        // que todavía tiene un token local válido, solo seguir con lo que
+        // ya había en caché, igual que ya hace refetchFullRecord().
+        if (!esErrorDeRed(e)) pb.authStore.clear();
       });
   }, []);
 
