@@ -42,31 +42,37 @@ function bandaPorLimiteSuperior(filas: CuadroTarifarioFila[], valor: number, has
   });
 }
 
-// null = no se pudo calcular: ni kilos ni m3 cargados, ninguno cae en una
-// banda de la tabla, o la unica candidata disponible es "por Kg" (>=1101
-// Kg) sin kilos cargados (no se inventa un peso a partir del volumen).
+function candidatoDesdeFila(fila: CuadroTarifarioFila | undefined, clave: string, pesoParaPorUnidad: number): ItemCalculado | null {
+  if (fila == null) return null;
+  const precio = fila.valores?.[clave];
+  if (precio == null) return null;
+  const porUnidad = !!fila.por_unidad;
+  // Una fila "por Kg" sin peso para multiplicar (ni real ni aforado) no
+  // entra a competir -- no se inventa un precio a partir de nada.
+  if (porUnidad && pesoParaPorUnidad <= 0) return null;
+  const total = porUnidad ? redondear2(precio * pesoParaPorUnidad) : precio;
+  return { precio, total, porUnidad };
+}
+
+// null = no se pudo calcular: ni kilos ni m3 cargados, o ninguno cae en
+// una banda de la tabla.
 export function calcularItem(filasSeco: CuadroTarifarioFila[], kilos: number, m3: number, clave: string): ItemCalculado | null {
   const filaKg = kilos > 0 ? bandaPorLimiteSuperior(filasSeco, kilos, (f) => f.rango_kg_hasta) : undefined;
   const filaM3 = m3 > 0 ? bandaPorLimiteSuperior(filasSeco, m3, (f) => f.rango_m3_hasta) : undefined;
 
-  // Si la fila matcheo pero le falta justo esa clave de zona (dato
-  // incompleto), no se inventa un precio $0 -- se descarta esa fila como
-  // candidata, igual criterio que "ninguna fila matcheo". Una fila "por
-  // Kg" sin kilos tampoco entra a competir (no hay peso real para
-  // convertir su precio-por-kg en un total) -- se descarta aca, no
-  // despues de elegir, porque "por Kg" solo puede matchear via m3 cuando
-  // kilos<=0 (si kilos>0 esa misma fila hubiera entrado tambien por
-  // filaKg), asi que nunca hay otra candidata valida que se pierda por
-  // filtrar esta antes.
-  const candidatos: ItemCalculado[] = [];
-  for (const fila of [filaKg, filaM3]) {
-    const precio = fila?.valores?.[clave];
-    if (fila == null || precio == null) continue;
-    const porUnidad = !!fila.por_unidad;
-    if (porUnidad && kilos <= 0) continue;
-    const total = porUnidad ? redondear2(precio * kilos) : precio;
-    candidatos.push({ precio, total, porUnidad });
-  }
+  // La fila matcheada por Kg real se tarifa (si es "por Kg") por ese
+  // mismo peso real. La fila matcheada por Mts3 usa en cambio el "peso
+  // aforado" que ESA fila implica -- su propia relación Kg/Mts3 (p. ej.
+  // 2001-3500 Kg <-> 6,668-11,667 Mts3, ~300 Kg por m3 en el Cuadro
+  // Tarifario actual) -- en vez del peso real cargado. Sin esto, un bulto
+  // liviano pero voluminoso (pocos kilos, muchos mts3) terminaba
+  // tarifado por su kilaje real aunque el volumen cayera en una banda
+  // "por Kg" mucho más cara -- el bug reportado por el usuario.
+  const pesoAforado = filaM3?.rango_m3_hasta ? m3 * (filaM3.rango_kg_hasta / filaM3.rango_m3_hasta) : 0;
+  const candidatos = [
+    candidatoDesdeFila(filaKg, clave, kilos),
+    candidatoDesdeFila(filaM3, clave, pesoAforado),
+  ].filter((c): c is ItemCalculado => c !== null);
   if (candidatos.length === 0) return null;
 
   // Gana el candidato cuyo TOTAL real es mas caro -- nunca el precio de
