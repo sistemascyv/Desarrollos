@@ -115,7 +115,6 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
   const mtApikey = $os.getenv("MEGATRANS_APIKEY");
   const mtUsername = $os.getenv("MEGATRANS_USERNAME");
   const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
-  let debugMt = null; // TEMPORAL: diagnóstico del 38/38 en test, sacar una vez resuelto
 
   if (!mtApikey || !mtUsername || !mtPassword) {
     // Todavía no configurado en este entorno (p.ej. test, hasta que se
@@ -123,7 +122,6 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
     // Pressa en vez de romper el endpoint entero.
     megatransFallidos = vehiculosMegatrans.length;
   } else {
-    debugMt = {};
     const mtApiBase = "https://api.service24gps.com/api/v1/";
     const ahoraUnix = Math.floor(Date.now() / 1000);
     const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
@@ -161,8 +159,6 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
           body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }),
         });
         const tokenBody = tokenRes.json || {};
-        debugMt.tokenHttp = tokenRes.statusCode;
-        debugMt.tokenBody = tokenBody;
         if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
           mtToken = tokenBody.data;
           const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
@@ -172,9 +168,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
           registro.set("actualizado", ahoraUnix);
           dao.saveRecord(registro);
         }
-      } catch (e) { mtToken = null; debugMt.tokenError = String(e); }
-    } else {
-      debugMt.tokenDesdeCache = true;
+      } catch (e) { mtToken = null; }
     }
 
     if (!mtToken) {
@@ -200,9 +194,6 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             body: formBody({ apikey: mtApikey, token: mtToken }),
           });
           const flotaBody = flotaRes.json || {};
-          debugMt.flotaHttp = flotaRes.statusCode;
-          debugMt.flotaStatus = flotaBody.status;
-          debugMt.flotaCantidad = Array.isArray(flotaBody.data) ? flotaBody.data.length : null;
           if (flotaRes.statusCode === 200 && flotaBody.status === 200 && Array.isArray(flotaBody.data)) {
             flotaMegatrans = flotaBody.data;
             const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
@@ -212,10 +203,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             registro.set("actualizado", ahoraUnix);
             dao.saveRecord(registro);
           }
-        } catch (e) { flotaMegatrans = null; debugMt.flotaError = String(e); }
-      } else {
-        debugMt.flotaDesdeCache = true;
-        debugMt.flotaCantidad = flotaMegatrans.length;
+        } catch (e) { flotaMegatrans = null; }
       }
 
       if (!flotaMegatrans) {
@@ -247,7 +235,6 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
           idgpsVistos.add(idgps);
           resueltos.push({ idgps: idgps, alias: veh.getString("codigo"), patente: veh.getString("patente") });
         });
-        debugMt.resueltos = resueltos.length;
 
         if (resueltos.length > 0) {
           const equiposCsv = resueltos.map((r) => r.idgps).join(",");
@@ -270,29 +257,30 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
                   Object.keys(entrada).forEach((idgps) => {
                     const datoEquipo = entrada[idgps];
                     if (datoEquipo && datoEquipo.Odometro !== undefined) {
-                      porEquipo.set(idgps, parseFloat(String(datoEquipo.Odometro).replace(/,/g, "")));
+                      // El doc dice "Kilómetros" pero el valor real que devuelve
+                      // getOdometer (con odometro_gps=1) viene en METROS -- se
+                      // confirmó a mano comparando deltas entre dos fechas: en
+                      // "km" daban disparates de cientos de miles de km/día, en
+                      // metros/1000 dan valores diarios totalmente razonables
+                      // para un camión. Se divide acá, una sola vez.
+                      porEquipo.set(idgps, parseFloat(String(datoEquipo.Odometro).replace(/,/g, "")) / 1000);
                     }
                   });
                 });
               }
-              return { porEquipo: porEquipo, http: res.statusCode, apiStatus: body.status, cantidad: Array.isArray(body.data) ? body.data.length : null, muestra: JSON.stringify(body.data).slice(0, 1500) };
+              return porEquipo;
             } catch (e) {
-              return { porEquipo: new Map(), error: String(e) };
+              return new Map();
             }
           };
 
-          const r1 = pedirOdometros(fechaDesde, horaDesde);
-          const r2 = pedirOdometros(fechaHasta, horaHasta);
-          const odometroInicio = r1.porEquipo;
-          const odometroFin = r2.porEquipo;
-          debugMt.odometroInicio = { http: r1.http, apiStatus: r1.apiStatus, cantidad: r1.cantidad, error: r1.error, fecha: fechaDesde, hora: horaDesde, muestra: r1.muestra };
-          debugMt.odometroFin = { http: r2.http, apiStatus: r2.apiStatus, cantidad: r2.cantidad, error: r2.error, fecha: fechaHasta, hora: horaHasta, muestra: r2.muestra };
+          const odometroInicio = pedirOdometros(fechaDesde, horaDesde);
+          const odometroFin = pedirOdometros(fechaHasta, horaHasta);
 
           // Techo generoso (muy por encima de lo que puede recorrer
           // legítimamente un camión en el rango pedido) para descartar
-          // contadores de odómetro rotos/desbordados del lado de
-          // Megatrans (ya se vio un caso real con un valor de más de mil
-          // millones de km) en vez de sumarlos como si fueran reales.
+          // cualquier lectura todavía inconsistente del lado de Megatrans
+          // en vez de sumarla como si fuera real.
           const MAX_KM_RAZONABLE = 50000;
 
           resueltos.forEach((r) => {
@@ -314,5 +302,5 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
     }
   }
 
-  return c.json(200, { total: unidades.length, unidades: unidades, megatransFallidos: megatransFallidos, megatransOmitidos: megatransOmitidos, _debugMegatrans: debugMt });
+  return c.json(200, { total: unidades.length, unidades: unidades, megatransFallidos: megatransFallidos, megatransOmitidos: megatransOmitidos });
 }, $apis.requireRecordAuth("usuarios"));
