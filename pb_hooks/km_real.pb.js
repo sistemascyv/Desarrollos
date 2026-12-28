@@ -90,6 +90,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       alias: v.alias || v.name || "(sin alias)",
       patente: v.licensePlate || "",
       distanciaKm: v.distance || 0,
+      proveedor: "pressa",
     });
   });
 
@@ -174,9 +175,14 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       megatransFallidos = vehiculosMegatrans.length;
     } else {
       // Flota completa (patente -> idgps), cacheada 1h -- no cambia seguido.
+      // Se guarda envuelta en un objeto ({ lista: [...] }), no como array
+      // suelto: un array guardado directo en un campo json de PocketBase
+      // volvió mal al releerlo (se iteraba como bytes/caracteres sueltos,
+      // no como los objetos originales) -- mismo motivo por el que el
+      // token ya se guardaba envuelto en { token: ... } y ese sí volvía bien.
       let vehRow = null;
-      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos'"); } catch (e) { vehRow = null; }
-      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? vehRow.get("datos") : null;
+      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? (vehRow.get("datos") || {}).lista : null;
 
       if (!flotaMegatrans) {
         try {
@@ -192,8 +198,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             flotaMegatrans = flotaBody.data;
             const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
             const registro = vehRow || new Record(coleccionCache);
-            registro.set("clave", "megatrans_vehiculos");
-            registro.set("datos", flotaMegatrans);
+            registro.set("clave", "megatrans_vehiculos_v2");
+            registro.set("datos", { lista: flotaMegatrans });
             registro.set("actualizado", ahoraUnix);
             dao.saveRecord(registro);
           }
@@ -251,7 +257,13 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
                   Object.keys(entrada).forEach((idgps) => {
                     const datoEquipo = entrada[idgps];
                     if (datoEquipo && datoEquipo.Odometro !== undefined) {
-                      porEquipo.set(idgps, parseFloat(String(datoEquipo.Odometro).replace(/,/g, "")));
+                      // El doc dice "Kilómetros" pero el valor real que devuelve
+                      // getOdometer (con odometro_gps=1) viene en METROS -- se
+                      // confirmó a mano comparando deltas entre dos fechas: en
+                      // "km" daban disparates de cientos de miles de km/día, en
+                      // metros/1000 dan valores diarios totalmente razonables
+                      // para un camión. Se divide acá, una sola vez.
+                      porEquipo.set(idgps, parseFloat(String(datoEquipo.Odometro).replace(/,/g, "")) / 1000);
                     }
                   });
                 });
@@ -267,9 +279,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
 
           // Techo generoso (muy por encima de lo que puede recorrer
           // legítimamente un camión en el rango pedido) para descartar
-          // contadores de odómetro rotos/desbordados del lado de
-          // Megatrans (ya se vio un caso real con un valor de más de mil
-          // millones de km) en vez de sumarlos como si fueran reales.
+          // cualquier lectura todavía inconsistente del lado de Megatrans
+          // en vez de sumarla como si fuera real.
           const MAX_KM_RAZONABLE = 50000;
 
           resueltos.forEach((r) => {
@@ -284,7 +295,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
               megatransFallidos++;
               return;
             }
-            unidades.push({ alias: r.alias, patente: r.patente, distanciaKm: distanciaKm });
+            unidades.push({ alias: r.alias, patente: r.patente, distanciaKm: distanciaKm, proveedor: "megatrans" });
           });
         }
       }
