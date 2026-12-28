@@ -589,3 +589,215 @@ routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
     },
   });
 }, $apis.requireRecordAuth("usuarios"));
+
+// GET /api/flota/megatrans/historico/:idgps/:desde/:hasta -> recorrido
+// (puntos GPS) de una unidad Megatrans entre dos fechas (unix seconds),
+// mismo formato de respuesta que /api/flota/pressa/historico (arriba)
+// para que el frontend no necesite casos especiales al combinar tramos
+// de los dos proveedores. "idgps" es el mismo valor que ya resuelve
+// /api/flota/pressa/monitor para el campo "id" de una unidad Megatrans
+// (ver el bloque Megatrans más arriba en este archivo) -- el frontend ya
+// lo tiene en memoria, no hace falta resolver nada de nuevo acá.
+//
+// Usa history/get de Megatrans (apikey+token+equipo+fechaIni+fechaFin,
+// ver megatrans_api_uso.txt y webservice.txt) -- probado en vivo contra
+// la API real: límite DURO de 15 días por llamada (pedir más no da un
+// error HTTP normal, devuelve status:200 con
+// data:{"error":"Cannot query more than 15 days"} -- hay que detectar
+// esa forma particular, no asumir que status:200 es siempre éxito), y
+// los puntos vienen ordenados del más nuevo al más viejo (al revés que
+// el resto de este archivo, se reordenan antes de responder).
+routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
+  const info = $apis.requestInfo(c);
+  const auth = info.authRecord;
+
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, "flota_posicion");
+  if (!tieneAcceso) {
+    return c.json(403, { message: "No tenés acceso al módulo de Posición de Flota." });
+  }
+
+  const idgps = c.pathParam("idgps");
+  const startDate = parseInt(c.pathParam("desde"), 10);
+  const endDate = parseInt(c.pathParam("hasta"), 10);
+  if (!idgps || !startDate || !endDate) {
+    return c.json(400, { message: "Faltan idgps/desde/hasta." });
+  }
+  // Megatrans rechaza de plano más de 15 días por llamada -- este tope,
+  // más chico, es una salvaguarda para que un pedido directo a este
+  // hook no le pida a Megatrans un tramo que ya se sabe que va a
+  // rechazar (el frontend, en RecorridoTab.tsx, pide de a 3 días).
+  const RANGO_MAXIMO_DIAS_POR_LLAMADA = 10;
+  const diasPedidos = Math.ceil((endDate - startDate) / 86400);
+  if (diasPedidos > RANGO_MAXIMO_DIAS_POR_LLAMADA) {
+    return c.json(400, { message: "Este tramo es de " + diasPedidos + " días — cada llamada acepta hasta " + RANGO_MAXIMO_DIAS_POR_LLAMADA + " días." });
+  }
+
+  const mtApikey = $os.getenv("MEGATRANS_APIKEY");
+  const mtUsername = $os.getenv("MEGATRANS_USERNAME");
+  const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
+  if (!mtApikey || !mtUsername || !mtPassword) {
+    return c.json(502, { message: "Faltan las variables de entorno MEGATRANS_APIKEY / MEGATRANS_USERNAME / MEGATRANS_PASSWORD en el servidor." });
+  }
+
+  const mtApiBase = "https://api.service24gps.com/api/v1/";
+  const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
+  const dao = $app.dao();
+  const ahoraUnix = Math.floor(Date.now() / 1000);
+
+  // record.get("campoJson") en un record RELEÍDO de la base no devuelve
+  // el objeto interpretado: devuelve los bytes crudos del JSON guardado
+  // -- mismo problema ya resuelto en el resto de este archivo y en
+  // km_real.pb.js, decodificando con getString()+JSON.parse().
+  const leerDatosCache = (row) => {
+    try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; }
+  };
+
+  const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
+  const TOKEN_MARGEN_SEGUNDOS = 600;
+  let tokenRow = null;
+  try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
+  let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
+    ? leerDatosCache(tokenRow).token
+    : null;
+
+  const invalidarTokenMegatransCache = () => {
+    try {
+      const filaVieja = tokenRow || dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'");
+      if (filaVieja) {
+        filaVieja.set("actualizado", 0);
+        dao.saveRecord(filaVieja);
+      }
+    } catch (e) { /* no bloquear el flujo principal por esto */ }
+  };
+
+  if (!mtToken) {
+    try {
+      const tokenRes = $http.send({
+        url: mtApiBase + "gettoken",
+        method: "POST",
+        timeout: 20,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }),
+      });
+      const tokenBody = tokenRes.json || {};
+      if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
+        mtToken = tokenBody.data;
+        const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+        const registro = tokenRow || new Record(coleccionCache);
+        registro.set("clave", "megatrans_token");
+        registro.set("datos", { token: mtToken });
+        registro.set("actualizado", ahoraUnix);
+        dao.saveRecord(registro);
+      }
+    } catch (e) { mtToken = null; }
+  }
+  if (!mtToken) {
+    return c.json(502, { message: "No se pudo autenticar con Megatrans." });
+  }
+
+  // "aaaa-mm-dd hh:mm:ss" en hora local Argentina -- mismo criterio que
+  // fechaHoraArgentina() de km_real.pb.js (no se puede importar entre
+  // hooks, PocketBase corre cada routerAdd en su propio contexto -- ver
+  // el comentario al inicio de este archivo).
+  function fechaHoraArgentina(unixSeconds) {
+    const d = new Date((unixSeconds - 3 * 3600) * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    return {
+      fecha: d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()),
+      hora: pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()),
+    };
+  }
+  const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(startDate);
+  const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(endDate);
+
+  let histRes;
+  try {
+    histRes = $http.send({
+      url: mtApiBase + "history/get",
+      method: "POST",
+      timeout: 40,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: formBody({
+        apikey: mtApikey,
+        token: mtToken,
+        equipo: idgps,
+        fechaIni: fechaDesde + " " + horaDesde,
+        fechaFin: fechaHasta + " " + horaHasta,
+        format: "DateTime",
+      }),
+    });
+  } catch (e) {
+    return c.json(502, { message: "No se pudo conectar con Megatrans (histórico): " + (e && e.message ? e.message : String(e)) });
+  }
+  const histBody = histRes.json || {};
+  if (histRes.statusCode !== 200 || histBody.status !== 200) {
+    invalidarTokenMegatransCache();
+    return c.json(502, { message: "Megatrans devolvió un error: HTTP " + histRes.statusCode });
+  }
+  if (!Array.isArray(histBody.data)) {
+    // Respuesta "blanda" de error -- status 200 pero data no es la lista
+    // esperada (ej. {"error":"Cannot query more than 15 days"}). No es
+    // un problema de token, así que NO se invalida el cache acá.
+    const mensaje = (histBody.data && histBody.data.error) || "formato de respuesta inesperado";
+    return c.json(502, { message: "Megatrans no pudo traer el histórico: " + mensaje });
+  }
+
+  // Domicilio viene con entidades HTML (ej. "Jos&eacute;") -- se
+  // decodifican las más comunes en español antes de mostrarlo.
+  const decodificarEntidadesHtml = (s) => String(s || "")
+    .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
+    .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ntilde;/g, "ñ")
+    .replace(/&Aacute;/g, "Á").replace(/&Eacute;/g, "É").replace(/&Iacute;/g, "Í")
+    .replace(/&Oacute;/g, "Ó").replace(/&Uacute;/g, "Ú").replace(/&Ntilde;/g, "Ñ")
+    .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+
+  let puntos = histBody.data
+    .map((d) => {
+      const lat = parseFloat(d.latitud);
+      const lng = parseFloat(d.longitud);
+      const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
+      const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
+      const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
+      return {
+        lat: isNaN(lat) ? null : lat,
+        lng: isNaN(lng) ? null : lng,
+        timestamp: timestamp,
+        velocidad: parseFloat(d.velocidad) || 0,
+        domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null,
+      };
+    })
+    .filter((p) => p.lat !== null && p.lng !== null);
+
+  // Megatrans devuelve del más nuevo al más viejo -- el resto de este
+  // archivo y el frontend asumen orden ascendente por tiempo.
+  puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+
+  // Mismo criterio de recorte que la ruta de Pressa (ver más arriba en
+  // este archivo).
+  const MAX_PUNTOS = 800;
+  if (puntos.length > MAX_PUNTOS) {
+    const paso = Math.ceil(puntos.length / MAX_PUNTOS);
+    const afinados = puntos.filter((_, i) => i % paso === 0);
+    const ultimo = puntos[puntos.length - 1];
+    if (afinados[afinados.length - 1] !== ultimo) afinados.push(ultimo);
+    puntos = afinados;
+  }
+
+  const velocidades = puntos.map((p) => p.velocidad).filter((v) => typeof v === "number" && !isNaN(v));
+  const velocidadMax = velocidades.length ? Math.max(...velocidades) : 0;
+  const velocidadPromedio = velocidades.length ? (velocidades.reduce((a, b) => a + b, 0) / velocidades.length) : 0;
+
+  return c.json(200, {
+    total: puntos.length,
+    puntos: puntos,
+    resumen: {
+      // No se calcula acá -- el total confiable de km sale de
+      // /api/flota/km-real para los dos proveedores por igual, este
+      // campo queda sin usar (mismo criterio que ya es cierto hoy para
+      // la ruta de Pressa: el frontend nunca lee resumen.distanciaKm).
+      distanciaKm: 0,
+      velocidadMax: velocidadMax,
+      velocidadPromedio: velocidadPromedio,
+    },
+  });
+}, $apis.requireRecordAuth("usuarios"));
