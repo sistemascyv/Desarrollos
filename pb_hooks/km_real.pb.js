@@ -275,7 +275,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
                   });
                 });
               }
-              return { porEquipo: porEquipo, http: res.statusCode, apiStatus: body.status, cantidad: Array.isArray(body.data) ? body.data.length : null };
+              return { porEquipo: porEquipo, http: res.statusCode, apiStatus: body.status, cantidad: Array.isArray(body.data) ? body.data.length : null, muestra: JSON.stringify(body.data).slice(0, 1500) };
             } catch (e) {
               return { porEquipo: new Map(), error: String(e) };
             }
@@ -285,8 +285,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
           const r2 = pedirOdometros(fechaHasta, horaHasta);
           const odometroInicio = r1.porEquipo;
           const odometroFin = r2.porEquipo;
-          debugMt.odometroInicio = { http: r1.http, apiStatus: r1.apiStatus, cantidad: r1.cantidad, error: r1.error, fecha: fechaDesde, hora: horaDesde };
-          debugMt.odometroFin = { http: r2.http, apiStatus: r2.apiStatus, cantidad: r2.cantidad, error: r2.error, fecha: fechaHasta, hora: horaHasta };
+          debugMt.odometroInicio = { http: r1.http, apiStatus: r1.apiStatus, cantidad: r1.cantidad, error: r1.error, fecha: fechaDesde, hora: horaDesde, muestra: r1.muestra };
+          debugMt.odometroFin = { http: r2.http, apiStatus: r2.apiStatus, cantidad: r2.cantidad, error: r2.error, fecha: fechaHasta, hora: horaHasta, muestra: r2.muestra };
 
           // Techo generoso (muy por encima de lo que puede recorrer
           // legítimamente un camión en el rango pedido) para descartar
