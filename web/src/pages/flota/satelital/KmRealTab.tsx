@@ -8,6 +8,7 @@ interface UnidadDistancia {
   alias: string;
   patente: string;
   distanciaKm: number;
+  proveedor: 'pressa' | 'megatrans';
 }
 
 // Report Fleet Distance WS — km real por GPS/odómetro en un período, en
@@ -73,17 +74,18 @@ export function KmRealTab() {
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Unidad</th><th>Patente</th><th className="num">Km recorridos</th></tr>
+                <tr><th>Unidad</th><th>Patente</th><th>Satelital</th><th className="num">Km recorridos</th></tr>
               </thead>
               <tbody>
                 {unidades.map((u) => (
                   <tr key={u.alias + u.patente}>
                     <td className="admin-name">{u.alias}</td>
                     <td>{u.patente}</td>
+                    <td title={u.proveedor === 'megatrans' ? 'Megatrans' : 'Pressa'}>{u.proveedor === 'megatrans' ? 'M' : 'P'}</td>
                     <td className="num">{num(u.distanciaKm)}</td>
                   </tr>
                 ))}
-                {unidades.length === 0 && <tr><td className="empty" colSpan={3}>Sin datos para ese período.</td></tr>}
+                {unidades.length === 0 && <tr><td className="empty" colSpan={4}>Sin datos para ese período.</td></tr>}
               </tbody>
             </table>
           </div>
