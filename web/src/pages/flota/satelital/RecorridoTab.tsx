@@ -6,6 +6,69 @@ import { useToast } from '../../../lib/ToastContext';
 import { isoDate } from '../../../lib/format';
 import { type VehiculoPressa, type PuntoRuta, num } from './types';
 
+interface Parada {
+  inicio: number; // unix seconds
+  fin: number; // unix seconds
+  duracionSeg: number;
+  lat: number;
+  lng: number;
+  domicilio: string | null;
+}
+
+// Corridas de puntos con velocidad baja que duran 15+ minutos entre el
+// primero y el último -- mismo criterio para los dos proveedores,
+// porque los dos ya traen "velocidad" por punto (no hace falta
+// derivarla de la distancia entre puntos consecutivos).
+function detectarParadas(puntos: PuntoRuta[]): Parada[] {
+  const UMBRAL_VELOCIDAD_DETENIDO = 3; // km/h -- margen sobre 0 para no perder una parada real por ruido del GPS
+  const UMBRAL_DURACION_PARADA_SEGUNDOS = 15 * 60;
+
+  const ordenados = puntos
+    .filter((p) => p.timestamp !== null)
+    .sort((a, b) => (a.timestamp as number) - (b.timestamp as number));
+
+  const paradas: Parada[] = [];
+
+  function cerrarCorridaSiAplica(desde: number, hasta: number) {
+    const primero = ordenados[desde];
+    const ultimo = ordenados[hasta];
+    const duracionSeg = (ultimo.timestamp as number) - (primero.timestamp as number);
+    if (duracionSeg >= UMBRAL_DURACION_PARADA_SEGUNDOS) {
+      paradas.push({
+        inicio: primero.timestamp as number,
+        fin: ultimo.timestamp as number,
+        duracionSeg,
+        lat: primero.lat,
+        lng: primero.lng,
+        domicilio: primero.domicilio ?? null,
+      });
+    }
+  }
+
+  let corridaInicio: number | null = null;
+  for (let i = 0; i < ordenados.length; i++) {
+    const detenido = ordenados[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
+    if (detenido && corridaInicio === null) {
+      corridaInicio = i;
+    } else if (!detenido && corridaInicio !== null) {
+      cerrarCorridaSiAplica(corridaInicio, i - 1);
+      corridaInicio = null;
+    }
+  }
+  if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, ordenados.length - 1);
+
+  return paradas;
+}
+
+const formatoHora = (unixSeconds: number) =>
+  new Date(unixSeconds * 1000).toLocaleTimeString('es-AR', { hour12: false, hour: '2-digit', minute: '2-digit' });
+
+const formatoDuracion = (segundos: number) => {
+  const horas = Math.floor(segundos / 3600);
+  const minutos = Math.round((segundos % 3600) / 60);
+  return horas > 0 ? `${horas}h ${minutos}min` : `${minutos}min`;
+};
+
 // Mismo Historic WS que ya usa el mapa para "hoy" (pb_hooks/pressa.pb.js
 // ya acepta cualquier rango), acá con selector de unidad y fechas libres
 // para poder auditar un viaje puntual, no solo el día en curso.
@@ -21,8 +84,10 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
   const [hasta, setHasta] = useState(isoDate(now.current));
   const [loading, setLoading] = useState(false);
   const [resumen, setResumen] = useState<{ distanciaKm: number | null; velocidadMax: number | null; velocidadPromedio: number | null; puntos: number | null } | null>(null);
+  const [paradas, setParadas] = useState<Parada[]>([]);
 
   const ordenados = [...vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
+  const unidadSeleccionada = ordenados.find((v) => v.id === vid);
 
   useEffect(() => {
     // Preferimos arrancar en una unidad que esté en movimiento ahora —
@@ -149,11 +214,19 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         toast(`${nombreProveedor} no respondió para ningún tramo del rango elegido.`, 'err');
         capa.clearLayers();
         setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
+        setParadas([]);
         return;
       }
       if (tramos.tramosFallidos > 0) {
         toast(`${nombreProveedor} no respondió para ${tramos.tramosFallidos} tramo${tramos.tramosFallidos > 1 ? 's' : ''} de ${TAMANO_TRAMO_DIAS} días — el trazado puede estar incompleto.`, 'warn');
       }
+
+      // Las paradas se calculan sobre los puntos combinados ANTES del
+      // recorte por volumen de más abajo (que es index-based y pensado
+      // solo para que la línea del mapa no sea pesada de dibujar) --
+      // así no se pierde precisión en la duración de una parada por el
+      // recorte.
+      const paradasDetectadas = detectarParadas(tramos.puntos);
 
       let puntos = tramos.puntos;
       const MAX_PUNTOS_TOTAL = 1500;
@@ -167,13 +240,20 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
       if (latlngs.length < 2) {
         toast('No hay recorrido registrado para esa unidad en ese rango.', 'warn');
         setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
+        setParadas([]);
         return;
       }
       L.polyline(latlngs, { color: '#185FA5', weight: 4, opacity: 0.8 }).addTo(capa);
       L.circleMarker(latlngs[0], { radius: 7, color: '#3f8f5f', fillColor: '#3f8f5f', fillOpacity: 0.9 }).bindTooltip('Inicio').addTo(capa);
       L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: '#b3382c', fillColor: '#b3382c', fillOpacity: 0.9 }).bindTooltip('Fin').addTo(capa);
+      paradasDetectadas.forEach((p) => {
+        L.circleMarker([p.lat, p.lng], { radius: 6, color: '#d97706', fillColor: '#d97706', fillOpacity: 0.9 })
+          .bindTooltip(`${formatoHora(p.inicio)} – ${formatoHora(p.fin)} · ${formatoDuracion(p.duracionSeg)}`)
+          .addTo(capa);
+      });
       mapa.fitBounds(L.latLngBounds(latlngs), { padding: [30, 30] });
       setResumen({ distanciaKm, velocidadMax: tramos.velocidadMax, velocidadPromedio: tramos.velocidadPromedio, puntos: puntos.length });
+      setParadas(paradasDetectadas);
     } catch (e) {
       toast('No se pudo traer el recorrido: ' + (e instanceof Error ? e.message : ''), 'err');
     } finally {
@@ -213,6 +293,32 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         )}
         <div ref={contenedorRef} className="flota-map" />
       </div>
+
+      {paradas.length > 0 && (
+        <div className="card">
+          <h3>Paradas detectadas (15 minutos o más)</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Inicio</th>
+                <th>Fin</th>
+                <th>Duración</th>
+                {unidadSeleccionada?.proveedor === 'megatrans' && <th>Dirección</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {paradas.map((p, i) => (
+                <tr key={i} style={{ cursor: 'pointer' }} onClick={() => mapaRef.current?.setView([p.lat, p.lng], 15)}>
+                  <td>{formatoHora(p.inicio)}</td>
+                  <td>{formatoHora(p.fin)}</td>
+                  <td>{formatoDuracion(p.duracionSeg)}</td>
+                  {unidadSeleccionada?.proveedor === 'megatrans' && <td>{p.domicilio || '—'}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
