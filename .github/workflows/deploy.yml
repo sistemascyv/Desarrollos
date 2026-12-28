@@ -71,6 +71,13 @@ jobs:
              printf '[Service]\nEnvironment=\"PRESSA_USERNAME=%s\"\nEnvironment=\"PRESSA_CLIENT_HASH=%s\"\nEnvironment=\"PRESSA_PASSWORD_HASH=%s\"\n' '${{ secrets.PRESSA_USERNAME }}' '${{ secrets.PRESSA_CLIENT_HASH }}' '${{ secrets.PRESSA_PASSWORD_HASH }}' | sudo tee /etc/systemd/system/pocketbase.service.d/pressa-env.conf > /dev/null && \
              sudo systemctl daemon-reload"
 
+      - name: Configurar credenciales de Megatrans/RedGPS (drop-in de systemd, no toca el unit principal)
+        run: |
+          ssh -i ~/.ssh/deploy_key "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "sudo mkdir -p /etc/systemd/system/pocketbase.service.d && \
+             printf '[Service]\nEnvironment=\"MEGATRANS_APIKEY=%s\"\nEnvironment=\"MEGATRANS_USERNAME=%s\"\nEnvironment=\"MEGATRANS_PASSWORD=%s\"\n' '${{ secrets.MEGATRANS_APIKEY }}' '${{ secrets.MEGATRANS_USERNAME }}' '${{ secrets.MEGATRANS_PASSWORD }}' | sudo tee /etc/systemd/system/pocketbase.service.d/megatrans-env.conf > /dev/null && \
+             sudo systemctl daemon-reload"
+
       - name: Reiniciar PocketBase (aplica migraciones, hooks y variables de entorno nuevas)
         run: |
           ssh -i ~/.ssh/deploy_key "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \

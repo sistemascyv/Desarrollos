@@ -59,7 +59,14 @@ jobs:
             pb_hooks/ \
             "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/home/ubuntu/pocketbase-test/pb_hooks/"
 
-      - name: Reiniciar PocketBase de test (aplica migraciones y hooks nuevos)
+      - name: Configurar credenciales de Megatrans/RedGPS (drop-in de systemd, no toca el unit principal)
+        run: |
+          ssh -i ~/.ssh/deploy_key "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "sudo mkdir -p /etc/systemd/system/pocketbase-test.service.d && \
+             printf '[Service]\nEnvironment=\"MEGATRANS_APIKEY=%s\"\nEnvironment=\"MEGATRANS_USERNAME=%s\"\nEnvironment=\"MEGATRANS_PASSWORD=%s\"\n' '${{ secrets.MEGATRANS_APIKEY }}' '${{ secrets.MEGATRANS_USERNAME }}' '${{ secrets.MEGATRANS_PASSWORD }}' | sudo tee /etc/systemd/system/pocketbase-test.service.d/megatrans-env.conf > /dev/null && \
+             sudo systemctl daemon-reload"
+
+      - name: Reiniciar PocketBase de test (aplica migraciones, hooks y variables de entorno nuevas)
         run: |
           ssh -i ~/.ssh/deploy_key "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
             "sudo systemctl restart pocketbase-test"

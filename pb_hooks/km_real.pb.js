@@ -1,8 +1,9 @@
 /// <reference path="../pb_data/types.d.ts" />
 // Km real de toda la flota, combinando los dos proveedores de GPS:
 // Pressa (toda la flota en una sola llamada, misma lógica que tenía
-// pb_hooks/pressa.pb.js antes) y Megatrans (una llamada por vehículo,
-// vía vehiculos.codigo_megatrans). Ver
+// pb_hooks/pressa.pb.js antes) y Megatrans/RedGPS (la plataforma nueva,
+// apikey pedido a soporte -- ticket #73655 -- tras el hackeo que tumbó
+// la plataforma vieja admws.megatrans.com.ar). Ver
 // docs/superpowers/specs/2026-09-24-megatrans-km-real-design.md.
 //
 // Toda la lógica vive DENTRO del callback de routerAdd (nada de
@@ -92,107 +93,201 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
     });
   });
 
-  // --- Megatrans: una llamada por vehículo con codigo_megatrans ---
-  // Megatrans quiere yyyyMMddHHmm en hora LOCAL ARGENTINA (UTC-3), no UTC
-  // -- restar 3 horas explícitamente antes de formatear, no asumir que
-  // el servidor ya corre en esa zona horaria.
-  function formatoMegatrans(unixSeconds) {
-    const d = new Date((unixSeconds - 3 * 3600) * 1000);
-    const pad = (n) => String(n).padStart(2, "0");
-    return "" + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + pad(d.getUTCHours()) + pad(d.getUTCMinutes());
-  }
-  const desdeMegatrans = formatoMegatrans(startDate);
-  const hastaMegatrans = formatoMegatrans(endDate);
-
+  // --- Megatrans/RedGPS: plataforma nueva, WebService documentado en
+  // docs.redgps.com/books/webservice (apikey de cuenta, ticket de soporte
+  // #73655). Ya no hay 1 llamada por vehículo: es login (token cacheado
+  // 6hs) + 1 llamada bulk a vehicleGetAllComplete (patente -> idgps; el
+  // viejo codigo_megatrans guardaba un id de la plataforma ANTERIOR, ya
+  // no sirve como id de la API, solo se sigue usando como bandera de
+  // "este vehículo está en Megatrans") + 2 llamadas bulk a getOdometer
+  // (un extremo del rango cada una, para TODOS los equipos juntos) --
+  // nada de loop por vehículo ni circuit breaker, son 4 llamadas fijas
+  // no importa el tamaño de la flota.
   const dao = $app.dao();
-  const vehiculosMegatrans = dao.findRecordsByFilter("vehiculos", "codigo_megatrans != ''", "", 500, 0);
-
-  // Dedup contra lo que ya puso Pressa en `unidades` -- evita contar dos
-  // veces el mismo vehículo físico:
-  //  - por patente (normalizada sin espacios y en mayúsculas, porque el
-  //    formato de patente es inconsistente entre proveedores), para el
-  //    caso de una unidad con GPS de ambos proveedores a la vez;
-  //  - por codigo_megatrans repetido entre dos registros de `vehiculos`
-  //    (p.ej. T133/T134 comparten el mismo CodigoEntidad en los datos
-  //    reales), para no pegarle dos veces a Megatrans por el mismo
-  //    CodigoEntidad y sumar el mismo km dos veces.
   const normalizarPatente = (p) => (p || "").replace(/\s+/g, "").toUpperCase();
   const patentesPressa = new Set(unidades.map((u) => normalizarPatente(u.patente)).filter((p) => p));
-  const codigosMegatransVistos = new Set();
+  const vehiculosMegatrans = dao.findRecordsByFilter("vehiculos", "codigo_megatrans != ''", "", 500, 0);
 
-  // Circuit breaker: si Megatrans está colgado (no responde, no rechaza
-  // rápido), cortar la racha de llamadas en vez de esperar ~20s por cada
-  // uno de los ~60 vehículos restantes. Se corta a los 3 fallos SEGUIDOS
-  // (un éxito en el medio resetea el contador); lo que queda sin procesar
-  // se cuenta igual en megatransFallidos para que el aviso al usuario
-  // refleje cuántas unidades quedaron sin dato real.
-  const MAX_FALLOS_CONSECUTIVOS = 3;
-  let fallosConsecutivos = 0;
   let megatransFallidos = 0;
   let megatransOmitidos = 0; // duplicados legítimos (no son fallas de Megatrans)
 
-  for (let i = 0; i < vehiculosMegatrans.length; i++) {
-    const veh = vehiculosMegatrans[i];
-    const codigoEntidad = veh.getString("codigo_megatrans");
+  const mtApikey = $os.getenv("MEGATRANS_APIKEY");
+  const mtUsername = $os.getenv("MEGATRANS_USERNAME");
+  const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
 
-    if (codigosMegatransVistos.has(codigoEntidad)) {
-      megatransOmitidos++;
-      continue;
+  if (!mtApikey || !mtUsername || !mtPassword) {
+    // Todavía no configurado en este entorno (p.ej. test, hasta que se
+    // carguen los secrets) -- se sigue respondiendo con lo que trajo
+    // Pressa en vez de romper el endpoint entero.
+    megatransFallidos = vehiculosMegatrans.length;
+  } else {
+    const mtApiBase = "https://api.service24gps.com/api/v1/";
+    const ahoraUnix = Math.floor(Date.now() / 1000);
+    const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
+    // aaaa-mm-dd / hh:mm:ss en hora LOCAL ARGENTINA (UTC-3), que es lo
+    // que pide getOdometer -- mismo ajuste de huso horario que ya se
+    // hacía para el endpoint viejo.
+    function fechaHoraArgentina(unixSeconds) {
+      const d = new Date((unixSeconds - 3 * 3600) * 1000);
+      const pad = (n) => String(n).padStart(2, "0");
+      return {
+        fecha: d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()),
+        hora: pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()),
+      };
     }
-    codigosMegatransVistos.add(codigoEntidad);
 
-    try {
-      // $http.send en este proyecto no tiene ningún uso confirmado de una
-      // opción "query" para armar el query string -- se arma la URL a
-      // mano para no depender de algo sin verificar.
-      const url = "https://admws.megatrans.com.ar/services/CarossioVairolattiKmsRecorridosEntreFechasv2/AcumuladoUnidadv2"
-        + "?CodigoEntidad=" + encodeURIComponent(codigoEntidad)
-        + "&FechaHoraDesde=" + encodeURIComponent(desdeMegatrans)
-        + "&FechaHoraHasta=" + encodeURIComponent(hastaMegatrans);
-      // Dos ajustes de headers, ambos confirmados en vivo el 24/09 contra
-      // el WSO2 real de Megatrans (no se pueden deducir leyendo el código,
-      // solo pegándole al servicio de verdad):
-      //  - Sin "Accept: application/json", el WSO2 devuelve XML por
-      //    default y res.json no lo puede parsear.
-      //  - $http.send de este JSVM pone "Content-Type: application/json"
-      //    por default en TODO pedido que no lo pisa explícitamente
-      //    (incluso un GET sin body) -- y con ese Content-Type puesto, el
-      //    WSO2 de Megatrans responde con INCOMPATIBLE_PARAMETERS_ERROR
-      //    (busca los parámetros en un body JSON que no existe). Hay que
-      //    pisarlo a mano con algo que no sea "application/json".
-      const res = $http.send({
-        url: url,
-        method: "GET",
-        timeout: 20,
-        headers: { "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded" },
-      });
-      const body = res.json || {};
-      if (res.statusCode === 200 && body.Dato) {
-        const patenteNormalizada = normalizarPatente(body.Dato.Patente);
-        if (patenteNormalizada && patentesPressa.has(patenteNormalizada)) {
-          megatransOmitidos++;
-        } else {
-          unidades.push({
-            alias: veh.getString("codigo"),
-            patente: body.Dato.Patente || "",
-            distanciaKm: parseFloat(body.Dato.KmRecorridos) || 0,
+    // Token: cacheado en pressa_cache (misma colección genérica
+    // clave/datos/actualizado que ya existía para Pressa, no hace falta
+    // una colección nueva solo para esto) -- dura 6hs, no tiene sentido
+    // pedir uno nuevo en cada consulta de Km real.
+    const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
+    const TOKEN_MARGEN_SEGUNDOS = 600; // renovar 10 min antes de que venza, no al filo
+    let tokenRow = null;
+    try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
+    let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
+      ? (tokenRow.get("datos") || {}).token
+      : null;
+
+    if (!mtToken) {
+      try {
+        const tokenRes = $http.send({
+          url: mtApiBase + "gettoken",
+          method: "POST",
+          timeout: 20,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }),
+        });
+        const tokenBody = tokenRes.json || {};
+        if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
+          mtToken = tokenBody.data;
+          const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+          const registro = tokenRow || new Record(coleccionCache);
+          registro.set("clave", "megatrans_token");
+          registro.set("datos", { token: mtToken });
+          registro.set("actualizado", ahoraUnix);
+          dao.saveRecord(registro);
+        }
+      } catch (e) { mtToken = null; }
+    }
+
+    if (!mtToken) {
+      megatransFallidos = vehiculosMegatrans.length;
+    } else {
+      // Flota completa (patente -> idgps), cacheada 1h -- no cambia seguido.
+      let vehRow = null;
+      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos'"); } catch (e) { vehRow = null; }
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? vehRow.get("datos") : null;
+
+      if (!flotaMegatrans) {
+        try {
+          const flotaRes = $http.send({
+            url: mtApiBase + "vehicleGetAllComplete",
+            method: "POST",
+            timeout: 30,
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: formBody({ apikey: mtApikey, token: mtToken }),
+          });
+          const flotaBody = flotaRes.json || {};
+          if (flotaRes.statusCode === 200 && flotaBody.status === 200 && Array.isArray(flotaBody.data)) {
+            flotaMegatrans = flotaBody.data;
+            const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+            const registro = vehRow || new Record(coleccionCache);
+            registro.set("clave", "megatrans_vehiculos");
+            registro.set("datos", flotaMegatrans);
+            registro.set("actualizado", ahoraUnix);
+            dao.saveRecord(registro);
+          }
+        } catch (e) { flotaMegatrans = null; }
+      }
+
+      if (!flotaMegatrans) {
+        megatransFallidos = vehiculosMegatrans.length;
+      } else {
+        const idgpsPorPatente = new Map();
+        flotaMegatrans.forEach((v) => {
+          const p = normalizarPatente(v.patente);
+          if (p && v.idgps) idgpsPorPatente.set(p, v.idgps);
+        });
+
+        // Resolver cada vehículo nuestro a un idgps real por patente, con
+        // dedup (mismo criterio que antes): por idgps repetido (dos
+        // vehiculos nuestros apuntando al mismo equipo) y por patente ya
+        // puesta por Pressa (misma unidad con GPS de los dos proveedores).
+        const idgpsVistos = new Set();
+        const resueltos = []; // { idgps, alias, patente }
+        vehiculosMegatrans.forEach((veh) => {
+          const patenteNormalizada = normalizarPatente(veh.getString("patente"));
+          const idgps = patenteNormalizada ? idgpsPorPatente.get(patenteNormalizada) : null;
+          if (!idgps) {
+            megatransFallidos++; // no se pudo resolver este vehículo en la plataforma nueva
+            return;
+          }
+          if (idgpsVistos.has(idgps) || patentesPressa.has(patenteNormalizada)) {
+            megatransOmitidos++;
+            return;
+          }
+          idgpsVistos.add(idgps);
+          resueltos.push({ idgps: idgps, alias: veh.getString("codigo"), patente: veh.getString("patente") });
+        });
+
+        if (resueltos.length > 0) {
+          const equiposCsv = resueltos.map((r) => r.idgps).join(",");
+          const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(startDate);
+          const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(endDate);
+
+          const pedirOdometros = (fecha, hora) => {
+            try {
+              const res = $http.send({
+                url: mtApiBase + "getOdometer",
+                method: "POST",
+                timeout: 30,
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: formBody({ apikey: mtApikey, token: mtToken, equipo: equiposCsv, fecha: fecha, hora: hora, odometro_gps: "1" }),
+              });
+              const body = res.json || {};
+              const porEquipo = new Map();
+              if (res.statusCode === 200 && body.status === 200 && Array.isArray(body.data)) {
+                body.data.forEach((entrada) => {
+                  Object.keys(entrada).forEach((idgps) => {
+                    const datoEquipo = entrada[idgps];
+                    if (datoEquipo && datoEquipo.Odometro !== undefined) {
+                      porEquipo.set(idgps, parseFloat(String(datoEquipo.Odometro).replace(/,/g, "")));
+                    }
+                  });
+                });
+              }
+              return porEquipo;
+            } catch (e) {
+              return new Map();
+            }
+          };
+
+          const odometroInicio = pedirOdometros(fechaDesde, horaDesde);
+          const odometroFin = pedirOdometros(fechaHasta, horaHasta);
+
+          // Techo generoso (muy por encima de lo que puede recorrer
+          // legítimamente un camión en el rango pedido) para descartar
+          // contadores de odómetro rotos/desbordados del lado de
+          // Megatrans (ya se vio un caso real con un valor de más de mil
+          // millones de km) en vez de sumarlos como si fueran reales.
+          const MAX_KM_RAZONABLE = 50000;
+
+          resueltos.forEach((r) => {
+            const inicio = odometroInicio.get(r.idgps);
+            const fin = odometroFin.get(r.idgps);
+            if (inicio === undefined || fin === undefined || isNaN(inicio) || isNaN(fin)) {
+              megatransFallidos++;
+              return;
+            }
+            const distanciaKm = fin - inicio;
+            if (distanciaKm < 0 || distanciaKm > MAX_KM_RAZONABLE) {
+              megatransFallidos++;
+              return;
+            }
+            unidades.push({ alias: r.alias, patente: r.patente, distanciaKm: distanciaKm });
           });
         }
-        fallosConsecutivos = 0;
-      } else {
-        megatransFallidos++;
-        fallosConsecutivos++;
       }
-    } catch (e) {
-      megatransFallidos++;
-      fallosConsecutivos++;
-    }
-
-    if (fallosConsecutivos >= MAX_FALLOS_CONSECUTIVOS) {
-      // Cortar acá: todo lo que quedaba sin procesar también cuenta como
-      // "no respondió", no solo lo que se llegó a intentar.
-      megatransFallidos += vehiculosMegatrans.length - i - 1;
-      break;
     }
   }
 
