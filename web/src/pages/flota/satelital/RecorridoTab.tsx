@@ -19,9 +19,25 @@ interface Parada {
 // primero y el último -- mismo criterio para los dos proveedores,
 // porque los dos ya traen "velocidad" por punto (no hace falta
 // derivarla de la distancia entre puntos consecutivos).
+function distanciaMetros(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000; // radio de la Tierra en metros
+  const rad = (g: number) => (g * Math.PI) / 180;
+  const dLat = rad(lat2 - lat1);
+  const dLng = rad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
 function detectarParadas(puntos: PuntoRuta[]): Parada[] {
   const UMBRAL_VELOCIDAD_DETENIDO = 3; // km/h -- margen sobre 0 para no perder una parada real por ruido del GPS
   const UMBRAL_DURACION_PARADA_SEGUNDOS = 15 * 60;
+  // Un hueco de tiempo o distancia entre dos puntos consecutivos de una
+  // misma corrida "detenida" (ej. un tramo de varios días que falló
+  // entre medio) no es la misma parada -- sin este corte, dos paradas
+  // reales separadas por un hueco así se fusionan en una sola "parada"
+  // de días de duración.
+  const MAX_GAP_SEGUNDOS = 2 * 3600;
+  const MAX_GAP_METROS = 500;
 
   const ordenados = puntos
     .filter((p) => p.timestamp !== null)
@@ -47,6 +63,16 @@ function detectarParadas(puntos: PuntoRuta[]): Parada[] {
 
   let corridaInicio: number | null = null;
   for (let i = 0; i < ordenados.length; i++) {
+    if (corridaInicio !== null) {
+      const anterior = ordenados[i - 1];
+      const actual = ordenados[i];
+      const gapSeg = (actual.timestamp as number) - (anterior.timestamp as number);
+      const gapMetros = distanciaMetros(anterior.lat, anterior.lng, actual.lat, actual.lng);
+      if (gapSeg > MAX_GAP_SEGUNDOS || gapMetros > MAX_GAP_METROS) {
+        cerrarCorridaSiAplica(corridaInicio, i - 1);
+        corridaInicio = null;
+      }
+    }
     const detenido = ordenados[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
     if (detenido && corridaInicio === null) {
       corridaInicio = i;
@@ -60,12 +86,15 @@ function detectarParadas(puntos: PuntoRuta[]): Parada[] {
   return paradas;
 }
 
+// Incluye día y mes -- en una búsqueda de hasta 31 días, solo la hora
+// no alcanza para saber de qué día es cada parada.
 const formatoHora = (unixSeconds: number) =>
-  new Date(unixSeconds * 1000).toLocaleTimeString('es-AR', { hour12: false, hour: '2-digit', minute: '2-digit' });
+  new Date(unixSeconds * 1000).toLocaleString('es-AR', { hour12: false, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 const formatoDuracion = (segundos: number) => {
-  const horas = Math.floor(segundos / 3600);
-  const minutos = Math.round((segundos % 3600) / 60);
+  const totalMinutos = Math.round(segundos / 60);
+  const horas = Math.floor(totalMinutos / 60);
+  const minutos = totalMinutos % 60;
   return horas > 0 ? `${horas}h ${minutos}min` : `${minutos}min`;
 };
 
@@ -87,7 +116,6 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
   const [paradas, setParadas] = useState<Parada[]>([]);
 
   const ordenados = [...vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
-  const unidadSeleccionada = ordenados.find((v) => v.id === vid);
 
   useEffect(() => {
     // Preferimos arrancar en una unidad que esté en movimiento ahora —
@@ -224,8 +252,10 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
       // Las paradas se calculan sobre los puntos combinados ANTES del
       // recorte por volumen de más abajo (que es index-based y pensado
       // solo para que la línea del mapa no sea pesada de dibujar) --
-      // así no se pierde precisión en la duración de una parada por el
-      // recorte.
+      // así se evita la pérdida de precisión ADICIONAL de ese recorte.
+      // El backend ya aplica su propio recorte por ventana de 3 días
+      // (MAX_PUNTOS en pb_hooks/pressa.pb.js, hoy generoso para no
+      // perder paradas cortas, pero existe igual).
       const paradasDetectadas = detectarParadas(tramos.puntos);
 
       let puntos = tramos.puntos;
@@ -303,7 +333,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
                 <th>Inicio</th>
                 <th>Fin</th>
                 <th>Duración</th>
-                {unidadSeleccionada?.proveedor === 'megatrans' && <th>Dirección</th>}
+                {paradas.some((p) => p.domicilio) && <th>Dirección</th>}
               </tr>
             </thead>
             <tbody>
@@ -312,7 +342,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
                   <td>{formatoHora(p.inicio)}</td>
                   <td>{formatoHora(p.fin)}</td>
                   <td>{formatoDuracion(p.duracionSeg)}</td>
-                  {unidadSeleccionada?.proveedor === 'megatrans' && <td>{p.domicilio || '—'}</td>}
+                  {paradas.some((p) => p.domicilio) && <td>{p.domicilio || '—'}</td>}
                 </tr>
               ))}
             </tbody>

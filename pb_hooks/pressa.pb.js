@@ -563,13 +563,18 @@ routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
       timestamp: e.datetime || null,
       velocidad: e.speed || 0,
     }))
-    .filter((p) => p.lat !== null && p.lng !== null);
+    .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
 
   // Una unidad muy activa en 5 días puede traer bastantes puntos — se
   // afinan a una muestra pareja (conservando siempre el primero y el
-  // último) para que la respuesta no se vuelva pesada. El frontend, que
-  // junta varios tramos, hace su propio recorte adicional sobre el total.
-  const MAX_PUNTOS = 800;
+  // último) para que la respuesta no se vuelva pesada. Este recorte
+  // también afecta la precisión de las paradas que el frontend detecta
+  // sobre estos puntos (una muestra muy espaciada puede perder paradas
+  // cortas) -- 4000 alcanza sin recortar la ventana de 3 días que pide
+  // el frontend a la densidad real medida; un pedido directo con una
+  // ventana más larga puede seguir recortando. El frontend, que junta
+  // varios tramos, hace su propio recorte adicional sobre el total.
+  const MAX_PUNTOS = 4000;
   if (puntos.length > MAX_PUNTOS) {
     const paso = Math.ceil(puntos.length / MAX_PUNTOS);
     const afinados = puntos.filter((_, i) => i % paso === 0);
@@ -766,15 +771,25 @@ routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
         domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null,
       };
     })
-    .filter((p) => p.lat !== null && p.lng !== null);
+    .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
 
   // Megatrans devuelve del más nuevo al más viejo -- el resto de este
   // archivo y el frontend asumen orden ascendente por tiempo.
   puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
+  // Se calcula ANTES del recorte de abajo, sobre todos los puntos --
+  // si se calculara después, un pico real de velocidad podría no
+  // sobrevivir el recorte y la velocidad máxima reportada saldría más
+  // baja que la real.
+  const velocidades = puntos.map((p) => p.velocidad).filter((v) => typeof v === "number" && !isNaN(v));
+  const velocidadMax = velocidades.length ? Math.max(...velocidades) : 0;
+  const velocidadPromedio = velocidades.length ? (velocidades.reduce((a, b) => a + b, 0) / velocidades.length) : 0;
+
   // Mismo criterio de recorte que la ruta de Pressa (ver más arriba en
-  // este archivo).
-  const MAX_PUNTOS = 800;
+  // este archivo). También afecta la precisión de las paradas que el
+  // frontend detecta sobre estos puntos -- 4000 alcanza sin recortar la
+  // ventana de 3 días que pide el frontend a la densidad real medida.
+  const MAX_PUNTOS = 4000;
   if (puntos.length > MAX_PUNTOS) {
     const paso = Math.ceil(puntos.length / MAX_PUNTOS);
     const afinados = puntos.filter((_, i) => i % paso === 0);
@@ -782,10 +797,6 @@ routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
     if (afinados[afinados.length - 1] !== ultimo) afinados.push(ultimo);
     puntos = afinados;
   }
-
-  const velocidades = puntos.map((p) => p.velocidad).filter((v) => typeof v === "number" && !isNaN(v));
-  const velocidadMax = velocidades.length ? Math.max(...velocidades) : 0;
-  const velocidadPromedio = velocidades.length ? (velocidades.reduce((a, b) => a + b, 0) / velocidades.length) : 0;
 
   return c.json(200, {
     total: puntos.length,
