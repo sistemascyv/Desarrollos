@@ -205,7 +205,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
           <button onClick={buscar} disabled={loading}>{loading ? 'Buscando…' : 'Buscar'}</button>
         </div>
         <div className="hint" style={{ marginTop: 6 }}>
-          El trazado en el mapa (unidades Pressa) se arma en tramos de 3 días, hasta 3 a la vez (máximo 30 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
+          El trazado en el mapa (unidades Pressa) se arma en tramos de 3 días, hasta 3 a la vez (máximo 31 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
         </div>
         {unidadSeleccionada?.proveedor === 'megatrans' && (
           <div className="hint" style={{ marginTop: 6 }}>

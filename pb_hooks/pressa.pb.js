@@ -167,6 +167,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
 
   let megatransFallidos = 0;
 
+  try {
   const mtApikey = $os.getenv("MEGATRANS_APIKEY");
   const mtUsername = $os.getenv("MEGATRANS_USERNAME");
   const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
@@ -194,6 +195,20 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
     let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
       ? leerDatosCache(tokenRow).token
       : null;
+
+    // Si Megatrans rechaza el token cacheado (status != 200), no alcanza
+    // con descartarlo en memoria: hay que invalidar también la fila en
+    // pressa_cache, si no la PRÓXIMA request HTTP vuelve a leer el mismo
+    // token malo (hasta que venza solo, hasta 6hs).
+    const invalidarTokenMegatransCache = () => {
+      try {
+        const filaVieja = tokenRow || dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'");
+        if (filaVieja) {
+          filaVieja.set("actualizado", 0);
+          dao.saveRecord(filaVieja);
+        }
+      } catch (e) { /* no bloquear el flujo principal por esto */ }
+    };
 
     if (!mtToken) {
       try {
@@ -244,6 +259,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
             dao.saveRecord(registro);
           } else {
             mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
+            invalidarTokenMegatransCache();
           }
         } catch (e) { flotaMegatrans = null; }
       }
@@ -302,9 +318,11 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
                 registro.set("datos", { mapa: catalogoEventos });
                 registro.set("actualizado", ahoraUnix);
                 dao.saveRecord(registro);
-              } else {
-                mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
               }
+              // getEventTypes es solo el catálogo de eventos (dato secundario,
+              // no crítico) -- si falla, se sigue sin traducir el código de
+              // evento (catalogoEventos queda {} más abajo) en vez de descartar
+              // el mtToken, que ya se sabe válido y se necesita para getData.
             } catch (e) { catalogoEventos = null; }
           }
           catalogoEventos = catalogoEventos || {};
@@ -328,6 +346,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
             });
           } else if (datosRes) {
             mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
+            invalidarTokenMegatransCache();
           }
 
           // "aaaa-mm-dd hh:mm:ss" en hora local Argentina (UseUTCDate=0,
@@ -403,6 +422,11 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
         }
       }
     }
+  }
+  } catch (e) {
+    // Un dato malformado de Megatrans (ej. un elemento inválido en el
+    // array de getData) no debe tapar los datos de Pressa ya conseguidos.
+    megatransFallidos = vehiculosMegatrans.length;
   }
 
   // Si Pressa falló Y no se pudo rescatar ninguna unidad de Megatrans

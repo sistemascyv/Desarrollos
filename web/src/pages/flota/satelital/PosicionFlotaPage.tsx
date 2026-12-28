@@ -34,7 +34,7 @@ export function PosicionFlotaPage() {
       setPressaFallo(!!res.pressaFallo);
       setCargado(true);
     } catch (e) {
-      toast('No se pudo consultar Pressa: ' + (e instanceof Error ? e.message : ''), 'err');
+      toast('No se pudo obtener datos de ningún proveedor satelital. ' + (e instanceof Error ? e.message : ''), 'err');
     } finally {
       setLoading(false);
     }

@@ -27,72 +27,85 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
 
   const unidades = [];
 
-  // --- Pressa: toda la flota en una sola llamada ---
-  const base = "https://interno.pressacloud.com/pressa_external_backend/";
-  const username = $os.getenv("PRESSA_USERNAME");
-  const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
-  const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
-  if (!username || !clientHash || !passwordHash) {
-    return c.json(502, { message: "Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor." });
-  }
+  // Pressa y Megatrans se consultan en bloques independientes: si Pressa
+  // está caído (variables de entorno faltantes, login roto, servicio
+  // caído), eso NO debe esconder las unidades de Megatrans -- mismo
+  // patrón que ya usa pb_hooks/pressa.pb.js en /monitor. El bloque de
+  // Pressa atrapa sus propios errores y deja pressaFallo=true en vez de
+  // cortar toda la respuesta con un return temprano.
+  let pressaFallo = false;
+  let pressaError = "";
+  try {
+    // --- Pressa: toda la flota en una sola llamada ---
+    const base = "https://interno.pressacloud.com/pressa_external_backend/";
+    const username = $os.getenv("PRESSA_USERNAME");
+    const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
+    const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
+    if (!username || !clientHash || !passwordHash) {
+      throw new Error("Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor.");
+    }
 
-  let loginRes;
-  for (let intento = 1; intento <= 2 && !loginRes; intento++) {
+    let loginRes;
+    for (let intento = 1; intento <= 2 && !loginRes; intento++) {
+      try {
+        loginRes = $http.send({
+          url: base + "ws_user_login.php",
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          timeout: intento === 1 ? 20 : 35,
+          body: JSON.stringify({
+            clientHash: clientHash,
+            password: passwordHash,
+            timestamp: Math.floor(Date.now() / 1000),
+            username: username,
+          }),
+        });
+      } catch (e) {
+        if (intento === 2) {
+          throw new Error("No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)));
+        }
+      }
+    }
+    const loginBody = loginRes.json || {};
+    if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
+      throw new Error("Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)));
+    }
+    const sessionKey = loginBody.data.sessionKey;
+
+    let distRes;
     try {
-      loginRes = $http.send({
-        url: base + "ws_user_login.php",
+      distRes = $http.send({
+        url: base + "ws_report_fleet_distance.php",
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        timeout: intento === 1 ? 20 : 35,
+        timeout: 60,
         body: JSON.stringify({
           clientHash: clientHash,
-          password: passwordHash,
+          sessionKey: sessionKey,
           timestamp: Math.floor(Date.now() / 1000),
-          username: username,
+          startDate: startDate,
+          endDate: endDate,
         }),
       });
     } catch (e) {
-      if (intento === 2) {
-        return c.json(502, { message: "No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)) });
-      }
+      throw new Error("No se pudo conectar con Pressa (distancia): " + (e && e.message ? e.message : String(e)));
     }
-  }
-  const loginBody = loginRes.json || {};
-  if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
-    return c.json(502, { message: "Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)) });
-  }
-  const sessionKey = loginBody.data.sessionKey;
-
-  let distRes;
-  try {
-    distRes = $http.send({
-      url: base + "ws_report_fleet_distance.php",
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      timeout: 60,
-      body: JSON.stringify({
-        clientHash: clientHash,
-        sessionKey: sessionKey,
-        timestamp: Math.floor(Date.now() / 1000),
-        startDate: startDate,
-        endDate: endDate,
-      }),
+    const distBody = distRes.json || {};
+    if (distRes.statusCode !== 200 || distBody.errorCode !== 0) {
+      throw new Error("Pressa devolvió un error: " + (distBody.displayMsg || ("HTTP " + distRes.statusCode)));
+    }
+    ((distBody.data && distBody.data.vehicles) || []).forEach((v) => {
+      unidades.push({
+        alias: v.alias || v.name || "(sin alias)",
+        patente: v.licensePlate || "",
+        distanciaKm: v.distance || 0,
+        proveedor: "pressa",
+      });
     });
   } catch (e) {
-    return c.json(502, { message: "No se pudo conectar con Pressa (distancia): " + (e && e.message ? e.message : String(e)) });
+    pressaFallo = true;
+    pressaError = e && e.message ? e.message : String(e);
   }
-  const distBody = distRes.json || {};
-  if (distRes.statusCode !== 200 || distBody.errorCode !== 0) {
-    return c.json(502, { message: "Pressa devolvió un error: " + (distBody.displayMsg || ("HTTP " + distRes.statusCode)) });
-  }
-  ((distBody.data && distBody.data.vehicles) || []).forEach((v) => {
-    unidades.push({
-      alias: v.alias || v.name || "(sin alias)",
-      patente: v.licensePlate || "",
-      distanciaKm: v.distance || 0,
-      proveedor: "pressa",
-    });
-  });
 
   // --- Megatrans/RedGPS: plataforma nueva, WebService documentado en
   // docs.redgps.com/books/webservice (apikey de cuenta, ticket de soporte
@@ -159,6 +172,20 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       ? leerDatosCache(tokenRow).token
       : null;
 
+    // Si Megatrans rechaza el token cacheado (status != 200), no alcanza
+    // con descartarlo en memoria: hay que invalidar también la fila en
+    // pressa_cache, si no la PRÓXIMA request HTTP vuelve a leer el mismo
+    // token malo (hasta que venza solo, hasta 6hs).
+    const invalidarTokenMegatransCache = () => {
+      try {
+        const filaVieja = tokenRow || dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'");
+        if (filaVieja) {
+          filaVieja.set("actualizado", 0);
+          dao.saveRecord(filaVieja);
+        }
+      } catch (e) { /* no bloquear el flujo principal por esto */ }
+    };
+
     if (!mtToken) {
       try {
         const tokenRes = $http.send({
@@ -214,6 +241,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             dao.saveRecord(registro);
           } else {
             mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
+            invalidarTokenMegatransCache();
           }
         } catch (e) { flotaMegatrans = null; }
       }
@@ -253,6 +281,11 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
           const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(startDate);
           const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(endDate);
 
+          // Antes esta función no reaccionaba de ninguna forma si
+          // Megatrans rechazaba el token (status != 200): devolvía un
+          // Map vacío en silencio, sin invalidar el token cacheado -- la
+          // próxima llamada volvía a usar el mismo token malo.
+          let tokenRechazadoEnOdometro = false;
           const pedirOdometros = (fecha, hora) => {
             try {
               const res = $http.send({
@@ -279,6 +312,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
                     }
                   });
                 });
+              } else if (res.statusCode !== 200 || body.status !== 200) {
+                tokenRechazadoEnOdometro = true; // token cacheado revocado/inválido
               }
               return porEquipo;
             } catch (e) {
@@ -288,6 +323,11 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
 
           const odometroInicio = pedirOdometros(fechaDesde, horaDesde);
           const odometroFin = pedirOdometros(fechaHasta, horaHasta);
+
+          if (tokenRechazadoEnOdometro) {
+            mtToken = null; // no reusarlo en lo que resta de esta tanda
+            invalidarTokenMegatransCache();
+          }
 
           // Techo generoso (muy por encima de lo que puede recorrer
           // legítimamente un camión en el rango pedido) para descartar
@@ -314,5 +354,13 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
     }
   }
 
-  return c.json(200, { total: unidades.length, unidades: unidades, megatransFallidos: megatransFallidos, megatransOmitidos: megatransOmitidos });
+  // Si Pressa falló Y tampoco se pudo rescatar ninguna unidad de
+  // Megatrans, ahí sí no hay nada que mostrar -- recién ahí es un error
+  // de verdad. Si al menos uno de los dos proveedores trajo algo, se
+  // responde 200 con lo que se pudo conseguir (más el flag de falla).
+  if (pressaFallo && unidades.length === 0) {
+    return c.json(502, { message: "No se pudo obtener datos de ningún proveedor. Pressa: " + pressaError + (megatransFallidos > 0 ? ". Megatrans: " + megatransFallidos + " unidades sin datos." : "") });
+  }
+
+  return c.json(200, { total: unidades.length, unidades: unidades, megatransFallidos: megatransFallidos, megatransOmitidos: megatransOmitidos, pressaFallo: pressaFallo });
 }, $apis.requireRecordAuth("usuarios"));
