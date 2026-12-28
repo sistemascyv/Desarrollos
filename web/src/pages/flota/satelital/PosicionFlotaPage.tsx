@@ -65,7 +65,7 @@ export function PosicionFlotaPage() {
         </div>
         {tab !== 'km' && (
           <div className="hint">
-            Satelital Pressa — {vehiculos.length} unidades
+            Satelital Pressa + Megatrans — {vehiculos.length} unidades
             {tab === 'mapa' ? ', se actualiza solo cada 1 minuto.' : '.'}
           </div>
         )}

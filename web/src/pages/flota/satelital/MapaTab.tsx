@@ -100,6 +100,10 @@ function FlotaMapa({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
   async function mostrarRecorrido(v: VehiculoPressa) {
     const mapa = mapaRef.current;
     if (!mapa) return;
+    if (v.proveedor === 'megatrans') {
+      toast('Recorrido en mapa no disponible todavía para unidades Megatrans.', 'warn');
+      return;
+    }
     setCargandoRuta(true);
     try {
       const ahora = new Date();
@@ -215,7 +219,7 @@ export function MapaTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
           <table>
             <thead>
               <tr>
-                <th>Unidad</th><th>Patente</th><th>Marca / Modelo</th><th>Estado</th>
+                <th>Unidad</th><th>Patente</th><th>Satelital</th><th>Marca / Modelo</th><th>Estado</th>
                 <th className="num">Velocidad</th><th className="num">Km</th><th>Ubicación</th><th>Actualizado</th>
               </tr>
             </thead>
@@ -224,6 +228,7 @@ export function MapaTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
                 <tr key={v.id}>
                   <td className="admin-name">{v.alias}</td>
                   <td>{v.patente}</td>
+                  <td title={v.proveedor === 'megatrans' ? 'Megatrans' : 'Pressa'}>{v.proveedor === 'megatrans' ? 'M' : 'P'}</td>
                   <td>{[v.marca, v.modelo].filter(Boolean).join(' ')}</td>
                   <td>
                     <span className="badge" style={v.estadoColor ? { color: '#' + v.estadoColor, borderColor: '#' + v.estadoColor } : undefined}>
@@ -242,7 +247,7 @@ export function MapaTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
                   <td>{formatoFecha(v.actualizado)}</td>
                 </tr>
               ))}
-              {ordenados.length === 0 && <tr><td className="empty" colSpan={8}>Sin unidades reportadas por Pressa.</td></tr>}
+              {ordenados.length === 0 && <tr><td className="empty" colSpan={9}>Sin unidades reportadas.</td></tr>}
             </tbody>
           </table>
         </div>

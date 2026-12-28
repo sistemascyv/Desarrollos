@@ -17,6 +17,7 @@ export interface VehiculoPressa {
   temperaturas: number[];
   bateriaAux: number | null;
   bateriaPrincipal: number | null;
+  proveedor: 'pressa' | 'megatrans';
 }
 
 export interface PuntoRuta {
