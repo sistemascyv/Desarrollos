@@ -200,7 +200,7 @@ function FlotaMapa({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         </div>
       )}
       <div ref={contenedorRef} className="flota-map" />
-      <div className="hint" style={{ marginTop: 8 }}>Tocá una unidad para ver el recorrido que hizo hoy.</div>
+      <div className="hint" style={{ marginTop: 8 }}>Tocá una unidad Pressa para ver el recorrido que hizo hoy (Megatrans todavía no tiene trazado en mapa).</div>
     </div>
   );
 }

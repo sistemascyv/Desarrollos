@@ -48,7 +48,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
     return () => { mapa.remove(); mapaRef.current = null; };
   }, []);
 
-  const RANGO_MAXIMO_DIAS = 30;
+  const RANGO_MAXIMO_DIAS = 31; // un mes calendario completo (ej. diciembre)
   const TAMANO_TRAMO_DIAS = 3; // el hook acepta hasta 5 por llamada; 3 deja margen
   const CONCURRENCIA_MAXIMA = 3; // no abrir más de 3 consultas a la vez contra Pressa
 
@@ -143,17 +143,19 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         : Promise.resolve(null);
 
       const [distanciaKm, tramos] = await Promise.all([pedidoDistancia, pedidoTramos]);
+      if (distanciaKm === null) toast('No se pudo traer el total de km para esta unidad.', 'warn');
 
       if (vSel.proveedor !== 'pressa') {
         capa.clearLayers();
         setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
-        if (distanciaKm === null) toast('No se pudo traer el total de km para esta unidad.', 'warn');
         return;
       }
 
       if (!tramos) return;
       if (tramos.tramosOk === 0) {
         toast('Pressa no respondió para ningún tramo del rango elegido.', 'err');
+        capa.clearLayers();
+        setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
         return;
       }
       if (tramos.tramosFallidos > 0) {

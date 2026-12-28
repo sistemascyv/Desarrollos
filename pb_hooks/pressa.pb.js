@@ -1,11 +1,14 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-// Integración con la API de PRESSA (satelital de la flota) — mismo
-// patrón que cheques.pb.js/deudores.pb.js: el navegador nunca habla
-// directo con Pressa (evita CORS, y no expone las credenciales en el
-// bundle del frontend), este hook hace de proxy server-side.
+// Integración con la API de PRESSA y Megatrans (los dos satelitales de
+// la flota) — mismo patrón que cheques.pb.js/deudores.pb.js: el
+// navegador nunca habla directo con estos proveedores (evita CORS, y
+// no expone las credenciales en el bundle del frontend), este hook
+// hace de proxy server-side.
 //   GET /api/flota/pressa/monitor -> posición y estado actual de toda
-//       la flota (ws_monitor_search.php).
+//       la flota, de los dos proveedores (ws_monitor_search.php de
+//       Pressa + gettoken/vehicleGetAllComplete/getEventTypes/getData
+//       de Megatrans).
 //
 // Toda la lógica vive DENTRO del callback de routerAdd (nada de
 // funciones/variables sueltas arriba del archivo): PocketBase corre
@@ -160,12 +163,22 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
     const mtApiBase = "https://api.service24gps.com/api/v1/";
     const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
 
+    // record.get("campoJson") en un record RELEÍDO de la base (no el
+    // mismo objeto recién .set() en esta misma request) no devuelve el
+    // objeto interpretado: devuelve los bytes crudos del JSON guardado
+    // -- mismo problema que auth.get("modulos") en _lib_modulos.js, acá
+    // resuelto igual, decodificando con getString()+JSON.parse() antes
+    // de leer cualquier propiedad.
+    const leerDatosCache = (row) => {
+      try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; }
+    };
+
     const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
     const TOKEN_MARGEN_SEGUNDOS = 600;
     let tokenRow = null;
     try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
     let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
-      ? (tokenRow.get("datos") || {}).token
+      ? leerDatosCache(tokenRow).token
       : null;
 
     if (!mtToken) {
@@ -195,7 +208,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
     } else {
       let vehRow = null;
       try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
-      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? (vehRow.get("datos") || {}).lista : null;
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? leerDatosCache(vehRow).lista : null;
 
       if (!flotaMegatrans) {
         try {
@@ -215,6 +228,8 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
             registro.set("datos", { lista: flotaMegatrans });
             registro.set("actualizado", ahoraUnix);
             dao.saveRecord(registro);
+          } else {
+            mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
           }
         } catch (e) { flotaMegatrans = null; }
       }
@@ -252,7 +267,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
           let eventosRow = null;
           try { eventosRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_eventos'"); } catch (e) { eventosRow = null; }
           let catalogoEventos = (eventosRow && (ahoraUnix - eventosRow.getInt("actualizado")) < EVENTOS_VIDA_SEGUNDOS)
-            ? (eventosRow.get("datos") || {}).mapa
+            ? leerDatosCache(eventosRow).mapa
             : null;
 
           if (!catalogoEventos) {
@@ -273,6 +288,8 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
                 registro.set("datos", { mapa: catalogoEventos });
                 registro.set("actualizado", ahoraUnix);
                 dao.saveRecord(registro);
+              } else {
+                mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
               }
             } catch (e) { catalogoEventos = null; }
           }
@@ -295,6 +312,8 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
               const p = normalizarPatente(d.UnitPlate);
               if (p) datosPorPatente.set(p, d);
             });
+          } else if (datosRes) {
+            mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
           }
 
           // "aaaa-mm-dd hh:mm:ss" en hora local Argentina (UseUTCDate=0,
@@ -325,7 +344,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
             // NOMBRE ("Temperatura...") y no por número de canal fijo
             // (varía según el equipo instalado).
             let sensores = {};
-            try { sensores = d.Sensores ? JSON.parse(d.Sensores) : {}; } catch (e) { sensores = {}; }
+            try { sensores = (d.Sensores && JSON.parse(d.Sensores)) || {}; } catch (e) { sensores = {}; }
             const temperaturas = [];
             let bateriaAux = null;
             let bateriaPrincipal = null;

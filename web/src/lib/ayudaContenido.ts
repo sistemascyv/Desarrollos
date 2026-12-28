@@ -189,7 +189,10 @@ export const AYUDA_MODULOS: Record<string, AyudaModulo> = {
       '"Recorrido histórico" te deja elegir un vehículo y ver por dónde anduvo.',
       '"Km real" arma un reporte de kilómetros recorridos, independiente de las otras pestañas.',
     ],
-    tips: ['La actualización automática solo corre en la pestaña que tenés abierta — al cambiar de pestaña se corta la de antes y arranca la nueva.'],
+    tips: [
+      'La actualización automática solo corre en la pestaña que tenés abierta — al cambiar de pestaña se corta la de antes y arranca la nueva.',
+      'Para unidades Megatrans, "Recorrido histórico" todavía muestra solo el total de km — el trazado en el mapa está disponible únicamente para unidades Pressa.',
+    ],
   },
   reportes: {
     titulo: 'Reportes',
