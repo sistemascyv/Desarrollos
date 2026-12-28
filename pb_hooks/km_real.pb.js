@@ -141,12 +141,22 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
     // clave/datos/actualizado que ya existía para Pressa, no hace falta
     // una colección nueva solo para esto) -- dura 6hs, no tiene sentido
     // pedir uno nuevo en cada consulta de Km real.
+    // record.get("campoJson") en un record RELEÍDO de la base (no el
+    // mismo objeto recién .set() en esta misma request) no devuelve el
+    // objeto interpretado: devuelve los bytes crudos del JSON guardado
+    // -- mismo problema que auth.get("modulos") en _lib_modulos.js, acá
+    // resuelto igual, decodificando con getString()+JSON.parse() antes
+    // de leer cualquier propiedad.
+    const leerDatosCache = (row) => {
+      try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; }
+    };
+
     const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
     const TOKEN_MARGEN_SEGUNDOS = 600; // renovar 10 min antes de que venza, no al filo
     let tokenRow = null;
     try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
     let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
-      ? (tokenRow.get("datos") || {}).token
+      ? leerDatosCache(tokenRow).token
       : null;
 
     if (!mtToken) {
@@ -182,7 +192,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       // token ya se guardaba envuelto en { token: ... } y ese sí volvía bien.
       let vehRow = null;
       try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
-      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? (vehRow.get("datos") || {}).lista : null;
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? leerDatosCache(vehRow).lista : null;
 
       if (!flotaMegatrans) {
         try {
@@ -202,6 +212,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             registro.set("datos", { lista: flotaMegatrans });
             registro.set("actualizado", ahoraUnix);
             dao.saveRecord(registro);
+          } else {
+            mtToken = null; // token cacheado revocado/inválido -- no reusarlo en lo que resta de esta tanda
           }
         } catch (e) { flotaMegatrans = null; }
       }

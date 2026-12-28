@@ -52,93 +52,107 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
     return c.json(200, cacheRow.get("datos"));
   }
 
-  const base = "https://interno.pressacloud.com/pressa_external_backend/";
-  const username = $os.getenv("PRESSA_USERNAME");
-  const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
-  const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
-  if (!username || !clientHash || !passwordHash) {
-    return c.json(502, { message: "Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor." });
-  }
+  // Pressa y Megatrans se consultan en bloques independientes: si uno de
+  // los dos proveedores está caído (variables de entorno faltantes, login
+  // roto, servicio caído), eso NO debe esconder al otro proveedor -- cada
+  // bloque atrapa sus propios errores y deja un array vacío + un flag de
+  // falla en vez de cortar toda la respuesta con un return temprano.
+  let vehiculos = [];
+  let pressaFallo = false;
+  let pressaError = "";
+  try {
+    const base = "https://interno.pressacloud.com/pressa_external_backend/";
+    const username = $os.getenv("PRESSA_USERNAME");
+    const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
+    const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
+    if (!username || !clientHash || !passwordHash) {
+      throw new Error("Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor.");
+    }
 
-  // Un handshake TLS que tarda de más suele ser un bache pasajero de
-  // Pressa — se reintenta una vez con más margen antes de darse por
-  // vencido (si Pressa está realmente caída, esto no la revive, pero
-  // cubre el caso de un corte de un instante).
-  let loginRes;
-  for (let intento = 1; intento <= 2 && !loginRes; intento++) {
+    // Un handshake TLS que tarda de más suele ser un bache pasajero de
+    // Pressa — se reintenta una vez con más margen antes de darse por
+    // vencido (si Pressa está realmente caída, esto no la revive, pero
+    // cubre el caso de un corte de un instante).
+    let loginRes;
+    for (let intento = 1; intento <= 2 && !loginRes; intento++) {
+      try {
+        loginRes = $http.send({
+          url: base + "ws_user_login.php",
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          timeout: intento === 1 ? 20 : 35,
+          body: JSON.stringify({
+            clientHash: clientHash,
+            password: passwordHash,
+            timestamp: Math.floor(Date.now() / 1000),
+            username: username,
+          }),
+        });
+      } catch (e) {
+        if (intento === 2) {
+          throw new Error("No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)));
+        }
+      }
+    }
+    const loginBody = loginRes.json || {};
+    if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
+      throw new Error("Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)));
+    }
+    const sessionKey = loginBody.data.sessionKey;
+
+    let monitorRes;
     try {
-      loginRes = $http.send({
-        url: base + "ws_user_login.php",
+      monitorRes = $http.send({
+        url: base + "ws_monitor_search.php",
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        timeout: intento === 1 ? 20 : 35,
+        timeout: 20, // segundos — para que un Pressa lento/colgado falle claro en vez de tardar "muchísimo" sin avisar
         body: JSON.stringify({
           clientHash: clientHash,
-          password: passwordHash,
+          sessionKey: sessionKey,
           timestamp: Math.floor(Date.now() / 1000),
-          username: username,
         }),
       });
     } catch (e) {
-      if (intento === 2) {
-        return c.json(502, { message: "No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)) });
-      }
+      throw new Error("No se pudo conectar con Pressa (monitor): " + (e && e.message ? e.message : String(e)));
     }
-  }
-  const loginBody = loginRes.json || {};
-  if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
-    return c.json(502, { message: "Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)) });
-  }
-  const sessionKey = loginBody.data.sessionKey;
+    const monitorBody = monitorRes.json || {};
+    if (monitorRes.statusCode !== 200 || monitorBody.errorCode !== 0) {
+      throw new Error("Pressa devolvió un error: " + (monitorBody.displayMsg || ("HTTP " + monitorRes.statusCode)));
+    }
 
-  let monitorRes;
-  try {
-    monitorRes = $http.send({
-      url: base + "ws_monitor_search.php",
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      timeout: 20, // segundos — para que un Pressa lento/colgado falle claro en vez de tardar "muchísimo" sin avisar
-      body: JSON.stringify({
-        clientHash: clientHash,
-        sessionKey: sessionKey,
-        timestamp: Math.floor(Date.now() / 1000),
-      }),
+    vehiculos = ((monitorBody.data && monitorBody.data.vehicles) || []).map((v) => {
+      const veh = v.vehicle || {};
+      // Pressa manda -999.9 como "sin sensor" en los canales de
+      // temperatura que no están cableados — se descartan acá para no
+      // mostrarlos como si fueran una lectura real.
+      const temperaturas = [veh.currTemperature, veh.currTemperature2, veh.currTemperature3]
+        .filter((t) => typeof t === "number" && t > -900);
+      return {
+        id: veh.id || "",
+        alias: veh.alias || veh.name || "(sin alias)",
+        patente: veh.licensePlate || "",
+        marca: (veh.brand || "").trim(),
+        modelo: (veh.model || "").trim(),
+        estado: (veh.currEventCode && veh.currEventCode.description) || "",
+        estadoColor: (veh.currEventCode && veh.currEventCode.color) || null,
+        velocidad: veh.speed || 0,
+        km: veh.odometer || 0,
+        lat: typeof veh.lat === "number" ? veh.lat : null,
+        lng: typeof veh.lng === "number" ? veh.lng : null,
+        direccion: veh.address || "",
+        actualizado: veh.timestamp || veh.datetime || null,
+        temperaturas: temperaturas,
+        bateriaAux: typeof veh.auxBatteryVolt === "number" ? veh.auxBatteryVolt : null,
+        bateriaPrincipal: typeof veh.mainBatteryVolt === "number" ? veh.mainBatteryVolt : null,
+        proveedor: "pressa",
+      };
     });
   } catch (e) {
-    return c.json(502, { message: "No se pudo conectar con Pressa (monitor): " + (e && e.message ? e.message : String(e)) });
+    pressaFallo = true;
+    pressaError = e && e.message ? e.message : String(e);
+    vehiculos = [];
   }
-  const monitorBody = monitorRes.json || {};
-  if (monitorRes.statusCode !== 200 || monitorBody.errorCode !== 0) {
-    return c.json(502, { message: "Pressa devolvió un error: " + (monitorBody.displayMsg || ("HTTP " + monitorRes.statusCode)) });
-  }
-
-  const vehiculos = ((monitorBody.data && monitorBody.data.vehicles) || []).map((v) => {
-    const veh = v.vehicle || {};
-    // Pressa manda -999.9 como "sin sensor" en los canales de
-    // temperatura que no están cableados — se descartan acá para no
-    // mostrarlos como si fueran una lectura real.
-    const temperaturas = [veh.currTemperature, veh.currTemperature2, veh.currTemperature3]
-      .filter((t) => typeof t === "number" && t > -900);
-    return {
-      id: veh.id || "",
-      alias: veh.alias || veh.name || "(sin alias)",
-      patente: veh.licensePlate || "",
-      marca: (veh.brand || "").trim(),
-      modelo: (veh.model || "").trim(),
-      estado: (veh.currEventCode && veh.currEventCode.description) || "",
-      estadoColor: (veh.currEventCode && veh.currEventCode.color) || null,
-      velocidad: veh.speed || 0,
-      km: veh.odometer || 0,
-      lat: typeof veh.lat === "number" ? veh.lat : null,
-      lng: typeof veh.lng === "number" ? veh.lng : null,
-      direccion: veh.address || "",
-      actualizado: veh.timestamp || veh.datetime || null,
-      temperaturas: temperaturas,
-      bateriaAux: typeof veh.auxBatteryVolt === "number" ? veh.auxBatteryVolt : null,
-      bateriaPrincipal: typeof veh.mainBatteryVolt === "number" ? veh.mainBatteryVolt : null,
-      proveedor: "pressa",
-    };
-  });
 
   // --- Megatrans/RedGPS: mismas cachés de token y flota que ya mantiene
   // pb_hooks/km_real.pb.js (pressa_cache, claves 'megatrans_token' y
@@ -391,7 +405,16 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
     }
   }
 
-  const payload = { total: vehiculos.length, vehiculos: vehiculos, megatransFallidos: megatransFallidos };
+  // Si Pressa falló Y no se pudo rescatar ninguna unidad de Megatrans
+  // tampoco, ahí sí no hay nada que mostrar -- recién ahí es un error de
+  // verdad. Si al menos uno de los dos proveedores trajo algo, se
+  // responde 200 con lo que se pudo conseguir (más los flags de falla,
+  // para que el frontend avise qué faltó).
+  if (pressaFallo && vehiculos.length === 0) {
+    return c.json(502, { message: "No se pudo obtener datos de ningún proveedor. Pressa: " + pressaError + (megatransFallidos > 0 ? ". Megatrans: " + megatransFallidos + " unidades sin datos." : "") });
+  }
+
+  const payload = { total: vehiculos.length, vehiculos: vehiculos, megatransFallidos: megatransFallidos, pressaFallo: pressaFallo };
 
   // Guardar en cache no debe romper la respuesta si falla por algún
   // motivo — el dato ya está armado, se devuelve igual.

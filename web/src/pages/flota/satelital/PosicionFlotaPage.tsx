@@ -21,15 +21,17 @@ export function PosicionFlotaPage() {
   const toast = useToast();
   const [vehiculos, setVehiculos] = useState<VehiculoPressa[]>([]);
   const [megatransFallidos, setMegatransFallidos] = useState(0);
+  const [pressaFallo, setPressaFallo] = useState(false);
   const [loading, setLoading] = useState(false);
   const [cargado, setCargado] = useState(false);
 
   async function buscar() {
     setLoading(true);
     try {
-      const res = await pb.send<{ total: number; vehiculos: VehiculoPressa[]; megatransFallidos?: number }>('/api/flota/pressa/monitor', { method: 'GET' });
+      const res = await pb.send<{ total: number; vehiculos: VehiculoPressa[]; megatransFallidos?: number; pressaFallo?: boolean }>('/api/flota/pressa/monitor', { method: 'GET' });
       setVehiculos(res.vehiculos || []);
       setMegatransFallidos(res.megatransFallidos || 0);
+      setPressaFallo(!!res.pressaFallo);
       setCargado(true);
     } catch (e) {
       toast('No se pudo consultar Pressa: ' + (e instanceof Error ? e.message : ''), 'err');
@@ -70,6 +72,7 @@ export function PosicionFlotaPage() {
             Satelital Pressa + Megatrans — {vehiculos.length} unidades
             {tab === 'mapa' ? ', se actualiza solo cada 1 minuto.' : '.'}
             {megatransFallidos > 0 ? ` — ${megatransFallidos} de Megatrans sin datos.` : ''}
+            {pressaFallo ? ' — Pressa sin datos ahora mismo.' : ''}
           </div>
         )}
         <div className="row" style={{ marginTop: 14 }}>
