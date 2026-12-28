@@ -181,9 +181,14 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       megatransFallidos = vehiculosMegatrans.length;
     } else {
       // Flota completa (patente -> idgps), cacheada 1h -- no cambia seguido.
+      // Se guarda envuelta en un objeto ({ lista: [...] }), no como array
+      // suelto: un array guardado directo en un campo json de PocketBase
+      // volvió mal al releerlo (se iteraba como bytes/caracteres sueltos,
+      // no como los objetos originales) -- mismo motivo por el que el
+      // token ya se guardaba envuelto en { token: ... } y ese sí volvía bien.
       let vehRow = null;
-      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos'"); } catch (e) { vehRow = null; }
-      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? vehRow.get("datos") : null;
+      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? (vehRow.get("datos") || {}).lista : null;
 
       if (!flotaMegatrans) {
         try {
@@ -202,8 +207,8 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
             flotaMegatrans = flotaBody.data;
             const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
             const registro = vehRow || new Record(coleccionCache);
-            registro.set("clave", "megatrans_vehiculos");
-            registro.set("datos", flotaMegatrans);
+            registro.set("clave", "megatrans_vehiculos_v2");
+            registro.set("datos", { lista: flotaMegatrans });
             registro.set("actualizado", ahoraUnix);
             dao.saveRecord(registro);
           }
