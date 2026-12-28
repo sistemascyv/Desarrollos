@@ -23,7 +23,6 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
   const [resumen, setResumen] = useState<{ distanciaKm: number | null; velocidadMax: number | null; velocidadPromedio: number | null; puntos: number | null } | null>(null);
 
   const ordenados = [...vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
-  const unidadSeleccionada = ordenados.find((v) => v.id === vid);
 
   useEffect(() => {
     // Preferimos arrancar en una unidad que esté en movimiento ahora —
@@ -103,63 +102,57 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         })
         .catch(() => null);
 
-      // El trazado en el mapa y las velocidades solo existen para
-      // unidades Pressa por ahora -- Megatrans no tiene todavía un
-      // método equivalente auditado contra la API real.
-      const pedidoTramos = vSel.proveedor === 'pressa'
-        ? (async () => {
-            const tramoSegundos = TAMANO_TRAMO_DIAS * 86400;
-            const ventanas: [number, number][] = [];
-            for (let inicio = desdeUnix; inicio < hastaUnix; inicio += tramoSegundos) {
-              ventanas.push([inicio, Math.min(inicio + tramoSegundos - 1, hastaUnix)]);
+      // El trazado en el mapa y las velocidades se piden a la ruta de
+      // historial que corresponda según el proveedor de la unidad --
+      // misma forma de respuesta de los dos lados (ver pb_hooks/pressa.pb.js),
+      // así que el resto de esta función no necesita casos especiales.
+      const nombreProveedor = vSel.proveedor === 'megatrans' ? 'Megatrans' : 'Pressa';
+      const baseHistorico = vSel.proveedor === 'megatrans' ? '/api/flota/megatrans/historico' : '/api/flota/pressa/historico';
+      const pedidoTramos = (async () => {
+        const tramoSegundos = TAMANO_TRAMO_DIAS * 86400;
+        const ventanas: [number, number][] = [];
+        for (let inicio = desdeUnix; inicio < hastaUnix; inicio += tramoSegundos) {
+          ventanas.push([inicio, Math.min(inicio + tramoSegundos - 1, hastaUnix)]);
+        }
+        const resultados = await conConcurrenciaLimitada(ventanas, CONCURRENCIA_MAXIMA, ([ini, fin]) =>
+          pb.send<{ puntos: PuntoRuta[]; resumen: { distanciaKm: number; velocidadMax: number; velocidadPromedio: number } }>(
+            `${baseHistorico}/${vid}/${ini}/${fin}`,
+            { method: 'GET' },
+          ),
+        );
+        let puntos: PuntoRuta[] = [];
+        let velocidadMax = 0;
+        let sumaVelocidadProm = 0;
+        let tramosConDatos = 0;
+        let tramosOk = 0;
+        let tramosFallidos = 0;
+        for (const r of resultados) {
+          if (r.status === 'fulfilled') {
+            puntos = puntos.concat(r.value.puntos);
+            if (r.value.resumen.velocidadMax > velocidadMax) velocidadMax = r.value.resumen.velocidadMax;
+            if (r.value.puntos.length > 0) {
+              sumaVelocidadProm += r.value.resumen.velocidadPromedio;
+              tramosConDatos++;
             }
-            const resultados = await conConcurrenciaLimitada(ventanas, CONCURRENCIA_MAXIMA, ([ini, fin]) =>
-              pb.send<{ puntos: PuntoRuta[]; resumen: { distanciaKm: number; velocidadMax: number; velocidadPromedio: number } }>(
-                `/api/flota/pressa/historico/${vid}/${ini}/${fin}`,
-                { method: 'GET' },
-              ),
-            );
-            let puntos: PuntoRuta[] = [];
-            let velocidadMax = 0;
-            let sumaVelocidadProm = 0;
-            let tramosConDatos = 0;
-            let tramosOk = 0;
-            let tramosFallidos = 0;
-            for (const r of resultados) {
-              if (r.status === 'fulfilled') {
-                puntos = puntos.concat(r.value.puntos);
-                if (r.value.resumen.velocidadMax > velocidadMax) velocidadMax = r.value.resumen.velocidadMax;
-                if (r.value.puntos.length > 0) {
-                  sumaVelocidadProm += r.value.resumen.velocidadPromedio;
-                  tramosConDatos++;
-                }
-                tramosOk++;
-              } else {
-                tramosFallidos++;
-              }
-            }
-            return { puntos, velocidadMax, velocidadPromedio: tramosConDatos > 0 ? sumaVelocidadProm / tramosConDatos : 0, tramosOk, tramosFallidos };
-          })()
-        : Promise.resolve(null);
+            tramosOk++;
+          } else {
+            tramosFallidos++;
+          }
+        }
+        return { puntos, velocidadMax, velocidadPromedio: tramosConDatos > 0 ? sumaVelocidadProm / tramosConDatos : 0, tramosOk, tramosFallidos };
+      })();
 
       const [distanciaKm, tramos] = await Promise.all([pedidoDistancia, pedidoTramos]);
       if (distanciaKm === null) toast('No se pudo traer el total de km para esta unidad.', 'warn');
 
-      if (vSel.proveedor !== 'pressa') {
-        capa.clearLayers();
-        setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
-        return;
-      }
-
-      if (!tramos) return;
       if (tramos.tramosOk === 0) {
-        toast('Pressa no respondió para ningún tramo del rango elegido.', 'err');
+        toast(`${nombreProveedor} no respondió para ningún tramo del rango elegido.`, 'err');
         capa.clearLayers();
         setResumen({ distanciaKm, velocidadMax: null, velocidadPromedio: null, puntos: null });
         return;
       }
       if (tramos.tramosFallidos > 0) {
-        toast(`Pressa no respondió para ${tramos.tramosFallidos} tramo${tramos.tramosFallidos > 1 ? 's' : ''} de ${TAMANO_TRAMO_DIAS} días — el trazado puede estar incompleto.`, 'warn');
+        toast(`${nombreProveedor} no respondió para ${tramos.tramosFallidos} tramo${tramos.tramosFallidos > 1 ? 's' : ''} de ${TAMANO_TRAMO_DIAS} días — el trazado puede estar incompleto.`, 'warn');
       }
 
       let puntos = tramos.puntos;
@@ -205,13 +198,8 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
           <button onClick={buscar} disabled={loading}>{loading ? 'Buscando…' : 'Buscar'}</button>
         </div>
         <div className="hint" style={{ marginTop: 6 }}>
-          El trazado en el mapa (unidades Pressa) se arma en tramos de 3 días, hasta 3 a la vez (máximo 31 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
+          El trazado en el mapa se arma en tramos de 3 días, hasta 3 a la vez (máximo 31 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
         </div>
-        {unidadSeleccionada?.proveedor === 'megatrans' && (
-          <div className="hint" style={{ marginTop: 6 }}>
-            El trazado del recorrido en el mapa para unidades Megatrans todavía no está disponible — por ahora se muestra solo el total de km.
-          </div>
-        )}
       </div>
 
       <div className="card">

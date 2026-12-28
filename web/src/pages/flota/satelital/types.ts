@@ -25,6 +25,7 @@ export interface PuntoRuta {
   lng: number;
   timestamp: number | null;
   velocidad: number;
+  domicilio?: string | null; // solo viene de Megatrans -- Pressa no lo tiene
 }
 
 export const num = (n: number, d = 0) => n.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
