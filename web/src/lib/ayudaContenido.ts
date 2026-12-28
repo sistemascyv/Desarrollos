@@ -182,10 +182,10 @@ export const AYUDA_MODULOS: Record<string, AyudaModulo> = {
   },
   flota_posicion: {
     titulo: 'Posición de Flota',
-    resumen: 'Monitoreo satelital de los camiones en vivo, conectado con el sistema externo Pressa.',
+    resumen: 'Monitoreo satelital de los camiones en vivo, conectado con los sistemas externos Pressa y Megatrans.',
     pasos: [
-      'Tiene 5 pestañas: Mapa en vivo, Cadena de frío, Eventos, Recorrido histórico y Km real.',
-      '"Mapa en vivo", "Cadena de frío" y "Eventos" se actualizan solas cada 1 minuto mientras estás en esa pestaña — no hace falta refrescar la página.',
+      'Tiene 3 pestañas: Mapa en vivo, Recorrido histórico y Km real.',
+      '"Mapa en vivo" se actualiza sola cada 1 minuto mientras estás en esa pestaña — no hace falta refrescar la página.',
       '"Recorrido histórico" te deja elegir un vehículo y ver por dónde anduvo.',
       '"Km real" arma un reporte de kilómetros recorridos, independiente de las otras pestañas.',
     ],

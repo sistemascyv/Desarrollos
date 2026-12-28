@@ -4,8 +4,6 @@ import { pb } from '../../../lib/pb';
 import { useToast } from '../../../lib/ToastContext';
 import { type VehiculoPressa } from './types';
 import { MapaTab } from './MapaTab';
-import { CadenaFrioTab } from './CadenaFrioTab';
-import { EventosTab } from './EventosTab';
 import { RecorridoTab } from './RecorridoTab';
 import { KmRealTab } from './KmRealTab';
 
@@ -13,8 +11,6 @@ const ACTUALIZACION_MS = 60000; // 1 minuto
 
 const TABS = [
   { id: 'mapa', label: 'Mapa en vivo' },
-  { id: 'frio', label: 'Cadena de frío' },
-  { id: 'eventos', label: 'Eventos' },
   { id: 'recorrido', label: 'Recorrido histórico' },
   { id: 'km', label: 'Km real' },
 ];
@@ -44,12 +40,12 @@ export function PosicionFlotaPage() {
   // reporte por separado): no tiene sentido pedirle nada a Pressa por
   // esa pestaña. "Recorrido histórico" solo necesita la lista una vez
   // (para el selector de unidad), no hace falta que se actualice sola
-  // cada 1 minuto. El auto-refresco de verdad solo importa en las
-  // pestañas que muestran datos en vivo (mapa, frío, eventos).
+  // cada 1 minuto. El auto-refresco de verdad solo importa en "Mapa en
+  // vivo", la única pestaña que muestra datos en vivo.
   useEffect(() => {
     if (tab === 'km') return;
     buscar();
-    if (tab === 'mapa' || tab === 'frio' || tab === 'eventos') {
+    if (tab === 'mapa') {
       const id = setInterval(buscar, ACTUALIZACION_MS);
       return () => clearInterval(id);
     }
@@ -70,7 +66,7 @@ export function PosicionFlotaPage() {
         {tab !== 'km' && (
           <div className="hint">
             Satelital Pressa — {vehiculos.length} unidades
-            {(tab === 'mapa' || tab === 'frio' || tab === 'eventos') ? ', se actualiza solo cada 1 minuto.' : '.'}
+            {tab === 'mapa' ? ', se actualiza solo cada 1 minuto.' : '.'}
           </div>
         )}
         <div className="row" style={{ marginTop: 14 }}>
@@ -91,8 +87,6 @@ export function PosicionFlotaPage() {
       {tab !== 'km' && cargado && (
         <>
           {tab === 'mapa' && <MapaTab vehiculos={vehiculos} />}
-          {tab === 'frio' && <CadenaFrioTab vehiculos={vehiculos} />}
-          {tab === 'eventos' && <EventosTab vehiculos={vehiculos} />}
           {tab === 'recorrido' && <RecorridoTab vehiculos={vehiculos} />}
         </>
       )}
