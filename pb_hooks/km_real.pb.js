@@ -90,6 +90,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
       alias: v.alias || v.name || "(sin alias)",
       patente: v.licensePlate || "",
       distanciaKm: v.distance || 0,
+      proveedor: "pressa",
     });
   });
 
@@ -284,7 +285,7 @@ routerAdd("GET", "/api/flota/km-real/:desde/:hasta", (c) => {
               megatransFallidos++;
               return;
             }
-            unidades.push({ alias: r.alias, patente: r.patente, distanciaKm: distanciaKm });
+            unidades.push({ alias: r.alias, patente: r.patente, distanciaKm: distanciaKm, proveedor: "megatrans" });
           });
         }
       }
