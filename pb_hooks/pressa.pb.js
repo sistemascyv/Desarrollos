@@ -133,10 +133,246 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
       temperaturas: temperaturas,
       bateriaAux: typeof veh.auxBatteryVolt === "number" ? veh.auxBatteryVolt : null,
       bateriaPrincipal: typeof veh.mainBatteryVolt === "number" ? veh.mainBatteryVolt : null,
+      proveedor: "pressa",
     };
   });
 
-  const payload = { total: vehiculos.length, vehiculos: vehiculos };
+  // --- Megatrans/RedGPS: mismas cachés de token y flota que ya mantiene
+  // pb_hooks/km_real.pb.js (pressa_cache, claves 'megatrans_token' y
+  // 'megatrans_vehiculos_v2') -- se reusan tal cual, no se duplican acá.
+  // getData(sensores=1) no acepta filtro por equipo: siempre trae TODAS
+  // las unidades visibles de la cuenta, así que se matchea por patente
+  // contra los vehículos locales marcados con codigo_megatrans, igual
+  // que ya hace km_real.pb.js con vehicleGetAllComplete.
+  const normalizarPatente = (p) => (p || "").replace(/\s+/g, "").toUpperCase();
+  const patentesPressa = new Set(vehiculos.map((u) => normalizarPatente(u.patente)).filter((p) => p));
+  const vehiculosMegatrans = dao.findRecordsByFilter("vehiculos", "codigo_megatrans != ''", "", 500, 0);
+
+  let megatransFallidos = 0;
+
+  const mtApikey = $os.getenv("MEGATRANS_APIKEY");
+  const mtUsername = $os.getenv("MEGATRANS_USERNAME");
+  const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
+
+  if (!mtApikey || !mtUsername || !mtPassword) {
+    megatransFallidos = vehiculosMegatrans.length;
+  } else {
+    const mtApiBase = "https://api.service24gps.com/api/v1/";
+    const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
+
+    const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
+    const TOKEN_MARGEN_SEGUNDOS = 600;
+    let tokenRow = null;
+    try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
+    let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
+      ? (tokenRow.get("datos") || {}).token
+      : null;
+
+    if (!mtToken) {
+      try {
+        const tokenRes = $http.send({
+          url: mtApiBase + "gettoken",
+          method: "POST",
+          timeout: 20,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }),
+        });
+        const tokenBody = tokenRes.json || {};
+        if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
+          mtToken = tokenBody.data;
+          const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+          const registro = tokenRow || new Record(coleccionCache);
+          registro.set("clave", "megatrans_token");
+          registro.set("datos", { token: mtToken });
+          registro.set("actualizado", ahoraUnix);
+          dao.saveRecord(registro);
+        }
+      } catch (e) { mtToken = null; }
+    }
+
+    if (!mtToken) {
+      megatransFallidos = vehiculosMegatrans.length;
+    } else {
+      let vehRow = null;
+      try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
+      let flotaMegatrans = (vehRow && (ahoraUnix - vehRow.getInt("actualizado")) < 3600) ? (vehRow.get("datos") || {}).lista : null;
+
+      if (!flotaMegatrans) {
+        try {
+          const flotaRes = $http.send({
+            url: mtApiBase + "vehicleGetAllComplete",
+            method: "POST",
+            timeout: 30,
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: formBody({ apikey: mtApikey, token: mtToken }),
+          });
+          const flotaBody = flotaRes.json || {};
+          if (flotaRes.statusCode === 200 && flotaBody.status === 200 && Array.isArray(flotaBody.data)) {
+            flotaMegatrans = flotaBody.data;
+            const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+            const registro = vehRow || new Record(coleccionCache);
+            registro.set("clave", "megatrans_vehiculos_v2");
+            registro.set("datos", { lista: flotaMegatrans });
+            registro.set("actualizado", ahoraUnix);
+            dao.saveRecord(registro);
+          }
+        } catch (e) { flotaMegatrans = null; }
+      }
+
+      if (!flotaMegatrans) {
+        megatransFallidos = vehiculosMegatrans.length;
+      } else {
+        const idgpsPorPatente = new Map();
+        flotaMegatrans.forEach((v) => {
+          const p = normalizarPatente(v.patente);
+          if (p && v.idgps) idgpsPorPatente.set(p, v.idgps);
+        });
+
+        const idgpsVistos = new Set();
+        const resueltos = []; // { idgps, alias, patente, marcaModelo }
+        vehiculosMegatrans.forEach((veh) => {
+          const patenteNormalizada = normalizarPatente(veh.getString("patente"));
+          const idgps = patenteNormalizada ? idgpsPorPatente.get(patenteNormalizada) : null;
+          if (!idgps) {
+            megatransFallidos++; // no se pudo resolver este vehículo en la plataforma nueva
+            return;
+          }
+          if (idgpsVistos.has(idgps) || patentesPressa.has(patenteNormalizada)) {
+            return; // duplicado legítimo (mismo equipo o misma unidad con GPS de los dos proveedores), no es una falla
+          }
+          idgpsVistos.add(idgps);
+          resueltos.push({ idgps: idgps, alias: veh.getString("codigo"), patente: veh.getString("patente"), marcaModelo: veh.getString("marca_modelo") });
+        });
+
+        if (resueltos.length > 0) {
+          // Catálogo de eventos (id -> nombre en texto), cacheado 24hs --
+          // no trae color, por eso las unidades Megatrans van con
+          // estadoColor null más abajo.
+          const EVENTOS_VIDA_SEGUNDOS = 24 * 3600;
+          let eventosRow = null;
+          try { eventosRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_eventos'"); } catch (e) { eventosRow = null; }
+          let catalogoEventos = (eventosRow && (ahoraUnix - eventosRow.getInt("actualizado")) < EVENTOS_VIDA_SEGUNDOS)
+            ? (eventosRow.get("datos") || {}).mapa
+            : null;
+
+          if (!catalogoEventos) {
+            try {
+              const eventosRes = $http.send({
+                url: mtApiBase + "getEventTypes",
+                method: "POST",
+                timeout: 20,
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: formBody({ apikey: mtApikey, token: mtToken }),
+              });
+              const eventosBody = eventosRes.json || {};
+              if (eventosRes.statusCode === 200 && eventosBody.status === 200 && eventosBody.data) {
+                catalogoEventos = eventosBody.data;
+                const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+                const registro = eventosRow || new Record(coleccionCache);
+                registro.set("clave", "megatrans_eventos");
+                registro.set("datos", { mapa: catalogoEventos });
+                registro.set("actualizado", ahoraUnix);
+                dao.saveRecord(registro);
+              }
+            } catch (e) { catalogoEventos = null; }
+          }
+          catalogoEventos = catalogoEventos || {};
+
+          let datosRes;
+          try {
+            datosRes = $http.send({
+              url: mtApiBase + "getData",
+              method: "POST",
+              timeout: 30,
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: formBody({ apikey: mtApikey, token: mtToken, UseUTCDate: "0", sensores: "1" }),
+            });
+          } catch (e) { datosRes = null; }
+          const datosBody = (datosRes && datosRes.json) || {};
+          const datosPorPatente = new Map();
+          if (datosRes && datosRes.statusCode === 200 && datosBody.status === 200 && Array.isArray(datosBody.data)) {
+            datosBody.data.forEach((d) => {
+              const p = normalizarPatente(d.UnitPlate);
+              if (p) datosPorPatente.set(p, d);
+            });
+          }
+
+          // "aaaa-mm-dd hh:mm:ss" en hora local Argentina (UseUTCDate=0,
+          // confirmado con el campo Gmt:"-3" de la respuesta real) -> unix
+          // seconds. Sentido inverso de fechaHoraArgentina() en
+          // km_real.pb.js (esa pasa de unix a texto local; esta pasa de
+          // texto local a unix).
+          function reportDateAUnix(reportDate) {
+            if (!reportDate) return null;
+            const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(reportDate);
+            if (!m) return null;
+            const unixComoUTC = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
+            return unixComoUTC + 3 * 3600;
+          }
+
+          resueltos.forEach((r) => {
+            const patenteNormalizada = normalizarPatente(r.patente);
+            const d = datosPorPatente.get(patenteNormalizada);
+            if (!d) {
+              megatransFallidos++; // la unidad nunca reportó, o getData no la trajo esta vez
+              return;
+            }
+
+            // La batería real NO está en los campos BateriaGps/BateriaVeh
+            // de primer nivel (casi siempre "-1") -- está adentro del
+            // JSON-string Sensores, en los canales "82" y "83. La
+            // temperatura sale del mismo lugar, canal "8", buscando por
+            // NOMBRE ("Temperatura...") y no por número de canal fijo
+            // (varía según el equipo instalado).
+            let sensores = {};
+            try { sensores = d.Sensores ? JSON.parse(d.Sensores) : {}; } catch (e) { sensores = {}; }
+            const temperaturas = [];
+            let bateriaAux = null;
+            let bateriaPrincipal = null;
+            Object.keys(sensores).forEach((canal) => {
+              const entradas = sensores[canal] || {};
+              Object.keys(entradas).forEach((clave) => {
+                const entrada = entradas[clave] || {};
+                const nombre = String(entrada.nombre || "");
+                const valorNumerico = parseFloat(entrada.valor);
+                if (/temperatura/i.test(nombre) && !isNaN(valorNumerico)) temperaturas.push(valorNumerico);
+                if (canal === "82" && !isNaN(valorNumerico)) bateriaAux = valorNumerico;
+                if (canal === "83" && !isNaN(valorNumerico)) bateriaPrincipal = valorNumerico;
+              });
+            });
+
+            const lat = parseFloat(d.Latitude);
+            const lng = parseFloat(d.Longitude);
+
+            vehiculos.push({
+              id: r.idgps,
+              alias: r.alias,
+              patente: r.patente,
+              marca: r.marcaModelo || "",
+              modelo: "",
+              estado: catalogoEventos[String(d.IdEvento)] || "",
+              estadoColor: null,
+              velocidad: parseFloat(d.GpsSpeed) || 0,
+              // Odometer de getData SÍ está bien documentado en metros
+              // (a diferencia de getOdometer, que decía "Kilómetros" y
+              // mentía) -- dividir por 1000 igual, mismo criterio.
+              km: (parseFloat(d.Odometer) || 0) / 1000,
+              lat: isNaN(lat) ? null : lat,
+              lng: isNaN(lng) ? null : lng,
+              direccion: d.Domicilio || "",
+              actualizado: reportDateAUnix(d.ReportDate),
+              temperaturas: temperaturas,
+              bateriaAux: bateriaAux,
+              bateriaPrincipal: bateriaPrincipal,
+              proveedor: "megatrans",
+            });
+          });
+        }
+      }
+    }
+  }
+
+  const payload = { total: vehiculos.length, vehiculos: vehiculos, megatransFallidos: megatransFallidos };
 
   // Guardar en cache no debe romper la respuesta si falla por algún
   // motivo — el dato ya está armado, se devuelve igual.
