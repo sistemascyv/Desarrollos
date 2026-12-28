@@ -17,6 +17,7 @@ function tipoIconoDeAlias(alias: string): TipoIconoVehiculo {
   return null;
 }
 
+// Íconos truck/trailer: Font Awesome Free 6.7.2 (https://fontawesome.com), CC BY 4.0
 function iconoCamion(color: string): L.DivIcon {
   return L.divIcon({
     className: 'flota-icon',
