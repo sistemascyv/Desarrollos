@@ -456,3 +456,262 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
     console.log("flota_datos_nocturnos: falló la purga de flota_trazado_diario: " + (e && e.message ? e.message : String(e)));
   }
 });
+
+// Reintento único a las 6:00 AM hora Argentina ("0 9 * * *" = 09:00 UTC)
+// para las unidades activas que no quedaron con fila en
+// flota_resumen_diario para el día de ayer -- sin un tercer intento si
+// esto también falla. Duplica la misma lógica de cálculo y de pedido a
+// cada proveedor que el cron de las 4 AM (autocontenido, mismo motivo que
+// el resto de pb_hooks/ -- no se puede compartir entre cronAdd).
+cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
+  const dao = $app.dao();
+  const ahoraUnix = Math.floor(Date.now() / 1000);
+  const hoyArg = new Date(ahoraUnix * 1000 - 3 * 3600 * 1000);
+  const ayerArg = new Date(Date.UTC(hoyArg.getUTCFullYear(), hoyArg.getUTCMonth(), hoyArg.getUTCDate() - 1));
+  const pad = (n) => String(n).padStart(2, "0");
+  const fechaAyer = ayerArg.getUTCFullYear() + "-" + pad(ayerArg.getUTCMonth() + 1) + "-" + pad(ayerArg.getUTCDate());
+  const desdeUnix = Math.floor(Date.UTC(ayerArg.getUTCFullYear(), ayerArg.getUTCMonth(), ayerArg.getUTCDate(), 3, 0, 0) / 1000);
+  const hastaUnix = desdeUnix + 86400 - 1;
+
+  const todosActivos = dao.findRecordsByFilter("vehiculos", "activo = true", "", 500, 0);
+  const faltantes = [];
+  todosActivos.forEach((veh) => {
+    const alias = veh.getString("codigo");
+    let yaProcesado = null;
+    try { yaProcesado = dao.findFirstRecordByFilter("flota_resumen_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaAyer }); } catch (e) { yaProcesado = null; }
+    if (!yaProcesado) faltantes.push(veh);
+  });
+  if (faltantes.length === 0) {
+    console.log("flota_datos_nocturnos (6am): no hay unidades pendientes para " + fechaAyer);
+    return;
+  }
+  console.log("flota_datos_nocturnos (6am): reintentando " + faltantes.length + " unidad(es) para " + fechaAyer);
+
+  const UMBRAL_VELOCIDAD_DETENIDO = 3;
+  const UMBRAL_DURACION_PARADA_SEGUNDOS = 15 * 60;
+  const MAX_GAP_SEGUNDOS = 2 * 3600;
+  const MAX_GAP_METROS = 500;
+  const UMBRAL_EXCESO_KMH = 100;
+
+  function distanciaMetros(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const rad = (g) => (g * Math.PI) / 180;
+    const dLat = rad(lat2 - lat1);
+    const dLng = rad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  function calcularAgregados(puntos) {
+    const ordenados = puntos.filter((p) => p.timestamp !== null && p.timestamp !== undefined).sort((a, b) => a.timestamp - b.timestamp);
+    if (ordenados.length === 0) {
+      return { horas_uso: 0, hora_inicio_actividad: "", hora_fin_actividad: "", paradas_cantidad: 0, paradas_duracion_minutos: 0, velocidad_maxima: 0, minutos_exceso_velocidad: 0, puntos_recibidos: 0 };
+    }
+    let paradasCantidad = 0;
+    let paradasDuracionSeg = 0;
+    function cerrarCorridaSiAplica(desde, hasta) {
+      const primero = ordenados[desde];
+      const ultimo = ordenados[hasta];
+      const duracionSeg = ultimo.timestamp - primero.timestamp;
+      if (duracionSeg >= UMBRAL_DURACION_PARADA_SEGUNDOS) { paradasCantidad++; paradasDuracionSeg += duracionSeg; }
+    }
+    let corridaInicio = null;
+    for (let i = 0; i < ordenados.length; i++) {
+      if (corridaInicio !== null) {
+        const anterior = ordenados[i - 1];
+        const actual = ordenados[i];
+        const gapSeg = actual.timestamp - anterior.timestamp;
+        const gapMetros = distanciaMetros(anterior.lat, anterior.lng, actual.lat, actual.lng);
+        if (gapSeg > MAX_GAP_SEGUNDOS || gapMetros > MAX_GAP_METROS) { cerrarCorridaSiAplica(corridaInicio, i - 1); corridaInicio = null; }
+      }
+      const detenido = ordenados[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
+      if (detenido && corridaInicio === null) corridaInicio = i;
+      else if (!detenido && corridaInicio !== null) { cerrarCorridaSiAplica(corridaInicio, i - 1); corridaInicio = null; }
+    }
+    if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, ordenados.length - 1);
+
+    let segundosUso = 0;
+    let horaInicioActividad = "";
+    let horaFinActividad = "";
+    let velocidadMaxima = 0;
+    let segundosExceso = 0;
+    const horaLocal = (unixSeconds) => {
+      const d = new Date((unixSeconds - 3 * 3600) * 1000);
+      return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0");
+    };
+    for (let i = 0; i < ordenados.length; i++) {
+      const p = ordenados[i];
+      if (p.velocidad > velocidadMaxima) velocidadMaxima = p.velocidad;
+      if (p.velocidad > 0) { if (!horaInicioActividad) horaInicioActividad = horaLocal(p.timestamp); horaFinActividad = horaLocal(p.timestamp); }
+      if (i > 0) {
+        const anterior = ordenados[i - 1];
+        const gapSeg = p.timestamp - anterior.timestamp;
+        const gapMetros = distanciaMetros(anterior.lat, anterior.lng, p.lat, p.lng);
+        if (gapSeg <= MAX_GAP_SEGUNDOS && gapMetros <= MAX_GAP_METROS) {
+          if (anterior.velocidad > 0) segundosUso += gapSeg;
+          if (anterior.velocidad > UMBRAL_EXCESO_KMH) segundosExceso += gapSeg;
+        }
+      }
+    }
+    return {
+      horas_uso: Math.round((segundosUso / 3600) * 100) / 100,
+      hora_inicio_actividad: horaInicioActividad, hora_fin_actividad: horaFinActividad,
+      paradas_cantidad: paradasCantidad, paradas_duracion_minutos: Math.round(paradasDuracionSeg / 60),
+      velocidad_maxima: velocidadMaxima, minutos_exceso_velocidad: Math.round(segundosExceso / 60), puntos_recibidos: puntos.length,
+    };
+  }
+
+  function guardarFilas(alias, proveedor, puntos, km) {
+    const agregados = calcularAgregados(puntos);
+    try {
+      const colTrazado = dao.findCollectionByNameOrId("flota_trazado_diario");
+      let filaTrazado = null;
+      try { filaTrazado = dao.findFirstRecordByFilter("flota_trazado_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaAyer }); } catch (e) { filaTrazado = null; }
+      const registroTrazado = filaTrazado || new Record(colTrazado);
+      registroTrazado.set("alias", alias);
+      registroTrazado.set("proveedor", proveedor);
+      registroTrazado.set("fecha", fechaAyer);
+      registroTrazado.set("puntos", puntos);
+      dao.saveRecord(registroTrazado);
+    } catch (e) { console.log("flota_datos_nocturnos (6am): no se pudo guardar trazado de " + alias); }
+    try {
+      const colResumen = dao.findCollectionByNameOrId("flota_resumen_diario");
+      const registroResumen = new Record(colResumen);
+      registroResumen.set("alias", alias);
+      registroResumen.set("proveedor", proveedor);
+      registroResumen.set("fecha", fechaAyer);
+      registroResumen.set("km", km || 0);
+      registroResumen.set("horas_uso", agregados.horas_uso);
+      registroResumen.set("hora_inicio_actividad", agregados.hora_inicio_actividad);
+      registroResumen.set("hora_fin_actividad", agregados.hora_fin_actividad);
+      registroResumen.set("paradas_cantidad", agregados.paradas_cantidad);
+      registroResumen.set("paradas_duracion_minutos", agregados.paradas_duracion_minutos);
+      registroResumen.set("velocidad_maxima", agregados.velocidad_maxima);
+      registroResumen.set("minutos_exceso_velocidad", agregados.minutos_exceso_velocidad);
+      registroResumen.set("puntos_recibidos", agregados.puntos_recibidos);
+      dao.saveRecord(registroResumen);
+    } catch (e) { console.log("flota_datos_nocturnos (6am): no se pudo guardar resumen de " + alias); }
+  }
+
+  const mtApikey = $os.getenv("MEGATRANS_APIKEY");
+  const mtUsername = $os.getenv("MEGATRANS_USERNAME");
+  const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
+  const mtApiBase = "https://api.service24gps.com/api/v1/";
+  const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
+  const normalizarPatente = (p) => (p || "").replace(/\s+/g, "").toUpperCase();
+  function fechaHoraArgentina(unixSeconds) {
+    const d = new Date((unixSeconds - 3 * 3600) * 1000);
+    const p2 = (n) => String(n).padStart(2, "0");
+    return { fecha: d.getUTCFullYear() + "-" + p2(d.getUTCMonth() + 1) + "-" + p2(d.getUTCDate()), hora: p2(d.getUTCHours()) + ":" + p2(d.getUTCMinutes()) + ":" + p2(d.getUTCSeconds()) };
+  }
+  const leerDatosCache = (row) => { try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; } };
+
+  faltantes.forEach((veh) => {
+    const alias = veh.getString("codigo");
+    const esMegatrans = veh.getString("codigo_megatrans") !== "";
+    try {
+      if (!esMegatrans) {
+        // --- Pressa, una unidad puntual ---
+        const base = "https://interno.pressacloud.com/pressa_external_backend/";
+        const username = $os.getenv("PRESSA_USERNAME");
+        const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
+        const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
+        if (!username || !clientHash || !passwordHash) throw new Error("Faltan variables de entorno de Pressa.");
+        const loginRes = $http.send({
+          url: base + "ws_user_login.php", method: "POST", headers: { "Content-Type": "application/json" }, timeout: 20,
+          body: JSON.stringify({ clientHash: clientHash, password: passwordHash, timestamp: Math.floor(Date.now() / 1000), username: username }),
+        });
+        const loginBody = loginRes.json || {};
+        if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) throw new Error("Login a Pressa falló.");
+        const sessionKey = loginBody.data.sessionKey;
+
+        const distRes = $http.send({
+          url: base + "ws_report_fleet_distance.php", method: "POST", headers: { "Content-Type": "application/json" }, timeout: 60,
+          body: JSON.stringify({ clientHash: clientHash, sessionKey: sessionKey, timestamp: Math.floor(Date.now() / 1000), startDate: desdeUnix, endDate: hastaUnix }),
+        });
+        const distBody = distRes.json || {};
+        const km = ((distBody.data && distBody.data.vehicles) || []).find((v) => (v.alias || v.name) === alias);
+
+        const monitorRes = $http.send({
+          url: base + "ws_monitor_search.php", method: "POST", headers: { "Content-Type": "application/json" }, timeout: 20,
+          body: JSON.stringify({ clientHash: clientHash, sessionKey: sessionKey, timestamp: Math.floor(Date.now() / 1000) }),
+        });
+        const monitorBody = monitorRes.json || {};
+        const vehiculoPressa = ((monitorBody.data && monitorBody.data.vehicles) || []).find((v) => (v.vehicle && (v.vehicle.alias || v.vehicle.name)) === alias);
+        const vid = vehiculoPressa && vehiculoPressa.vehicle ? vehiculoPressa.vehicle.id : null;
+        if (!vid) { guardarFilas(alias, "pressa", [], km ? km.distance : 0); return; }
+
+        const histRes = $http.send({
+          url: base + "ws_report_historic.php", method: "POST", headers: { "Content-Type": "application/json" }, timeout: 40,
+          body: JSON.stringify({ clientHash: clientHash, sessionKey: sessionKey, timestamp: Math.floor(Date.now() / 1000), vid: vid, startDate: desdeUnix, endDate: hastaUnix, minSpeed: 0, maxSpeed: 250, skip: "0" }),
+        });
+        const histBody = histRes.json || {};
+        const eventos = (histBody.statusCode !== 200 && 0) || (histBody.data && histBody.data.events) || [];
+        const puntos = eventos
+          .map((e) => ({ lat: e.location && typeof e.location.lat === "number" ? e.location.lat : null, lng: e.location && typeof e.location.lng === "number" ? e.location.lng : null, timestamp: e.datetime || null, velocidad: e.speed || 0 }))
+          .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
+        guardarFilas(alias, "pressa", puntos, km ? km.distance : 0);
+      } else {
+        // --- Megatrans, una unidad puntual ---
+        if (!mtApikey || !mtUsername || !mtPassword) throw new Error("Faltan variables de entorno de Megatrans.");
+        let tokenRow = null;
+        try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
+        let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (6 * 3600 - 600)) ? leerDatosCache(tokenRow).token : null;
+        if (!mtToken) {
+          const tokenRes = $http.send({ url: mtApiBase + "gettoken", method: "POST", timeout: 20, headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }) });
+          const tokenBody = tokenRes.json || {};
+          if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
+            mtToken = tokenBody.data;
+            const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+            const registro = tokenRow || new Record(coleccionCache);
+            registro.set("clave", "megatrans_token"); registro.set("datos", { token: mtToken }); registro.set("actualizado", ahoraUnix);
+            dao.saveRecord(registro);
+          }
+        }
+        if (!mtToken) throw new Error("No se pudo autenticar con Megatrans.");
+
+        let vehRow = null;
+        try { vehRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_vehiculos_v2'"); } catch (e) { vehRow = null; }
+        const flotaMegatrans = vehRow ? leerDatosCache(vehRow).lista : null;
+        const idgps = flotaMegatrans ? (flotaMegatrans.find((v) => normalizarPatente(v.patente) === normalizarPatente(veh.getString("patente"))) || {}).idgps : null;
+        if (!idgps) { guardarFilas(alias, "megatrans", [], 0); return; }
+
+        const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(desdeUnix);
+        const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(hastaUnix);
+        const pedirOdometro = (fecha, hora) => {
+          try {
+            const res = $http.send({ url: mtApiBase + "getOdometer", method: "POST", timeout: 30, headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody({ apikey: mtApikey, token: mtToken, equipo: idgps, fecha: fecha, hora: hora, odometro_gps: "1" }) });
+            const body = res.json || {};
+            if (res.statusCode === 200 && body.status === 200 && Array.isArray(body.data) && body.data[0] && body.data[0][idgps]) {
+              return parseFloat(String(body.data[0][idgps].Odometro).replace(/,/g, "")) / 1000;
+            }
+            return null;
+          } catch (e) { return null; }
+        };
+        const odoInicio = pedirOdometro(fechaDesde, horaDesde);
+        const odoFin = pedirOdometro(fechaHasta, horaHasta);
+        const km = (odoInicio !== null && odoFin !== null && odoFin >= odoInicio) ? (odoFin - odoInicio) : 0;
+
+        const histRes = $http.send({ url: mtApiBase + "history/get", method: "POST", timeout: 40, headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody({ apikey: mtApikey, token: mtToken, equipo: idgps, fechaIni: fechaDesde + " " + horaDesde, fechaFin: fechaHasta + " " + horaHasta, format: "DateTime" }) });
+        const histBody = histRes.json || {};
+        let puntos = [];
+        if (histRes.statusCode === 200 && histBody.status === 200 && Array.isArray(histBody.data)) {
+          puntos = histBody.data
+            .map((d) => {
+              const lat = parseFloat(d.latitud);
+              const lng = parseFloat(d.longitud);
+              const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
+              const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
+              const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
+              return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0 };
+            })
+            .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
+          puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        }
+        guardarFilas(alias, "megatrans", puntos, km);
+      }
+    } catch (e) {
+      console.log("flota_datos_nocturnos (6am): reintento de " + alias + " falló de nuevo, queda como hueco: " + (e && e.message ? e.message : String(e)));
+    }
+  });
+});
