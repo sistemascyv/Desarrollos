@@ -42,14 +42,15 @@ export function PosicionFlotaPage() {
     }
   }
 
-  // "Km real" no usa la lista de vehículos en vivo (arma su propio
-  // reporte por separado): no tiene sentido pedirle nada a Pressa por
-  // esa pestaña. "Recorrido histórico" solo necesita la lista una vez
-  // (para el selector de unidad), no hace falta que se actualice sola
-  // cada 1 minuto. El auto-refresco de verdad solo importa en "Mapa en
-  // vivo", la única pestaña que muestra datos en vivo.
+  // "Km real" y "Reportes" no usan la lista de vehículos en vivo (arman
+  // su propio reporte por separado, leyendo datos guardados): no tiene
+  // sentido pedirle nada a Pressa/Megatrans por esas pestañas. "Recorrido
+  // histórico" solo necesita la lista una vez (para el selector de
+  // unidad), no hace falta que se actualice sola cada 1 minuto. El
+  // auto-refresco de verdad solo importa en "Mapa en vivo", la única
+  // pestaña que muestra datos en vivo.
   useEffect(() => {
-    if (tab === 'km') return;
+    if (tab === 'km' || tab === 'reportes') return;
     buscar();
     if (tab === 'mapa') {
       const id = setInterval(buscar, ACTUALIZACION_MS);
@@ -67,9 +68,9 @@ export function PosicionFlotaPage() {
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>Posición de Flota</h2>
-          {tab !== 'km' && <button className="small secondary" onClick={buscar} disabled={loading}>{loading ? 'Actualizando…' : 'Actualizar ahora'}</button>}
+          {tab !== 'km' && tab !== 'reportes' && <button className="small secondary" onClick={buscar} disabled={loading}>{loading ? 'Actualizando…' : 'Actualizar ahora'}</button>}
         </div>
-        {tab !== 'km' && (
+        {tab !== 'km' && tab !== 'reportes' && (
           <div className="hint">
             Satelital Pressa + Megatrans — {vehiculos.length} unidades
             {tab === 'mapa' ? ', se actualiza solo cada 1 minuto.' : '.'}
@@ -92,11 +93,11 @@ export function PosicionFlotaPage() {
       </div>
 
       {tab === 'km' && <KmRealTab />}
-      {tab !== 'km' && cargado && (
+      {tab === 'reportes' && <ReportesTab />}
+      {tab !== 'km' && tab !== 'reportes' && cargado && (
         <>
           {tab === 'mapa' && <MapaTab vehiculos={vehiculos} />}
           {tab === 'recorrido' && <RecorridoTab vehiculos={vehiculos} />}
-          {tab === 'reportes' && <ReportesTab vehiculos={vehiculos} />}
         </>
       )}
     </main>

@@ -2,17 +2,26 @@ import { useEffect, useState } from 'react';
 import { pb } from '../../../lib/pb';
 import { useToast } from '../../../lib/ToastContext';
 import { isoDate } from '../../../lib/format';
-import { type VehiculoPressa, num } from './types';
+import { type Vehiculo } from '../../../types';
+import { num } from './types';
 import { agruparResumen, type FilaResumenDiario } from './agruparResumen';
 
 type Modo = 'dia' | 'semana' | 'mes';
 
+interface UnidadReportes {
+  id: string;
+  alias: string;
+  patente: string;
+  proveedor: 'pressa' | 'megatrans';
+}
+
 const UMBRAL_EXCESO_KMH = 100;
 
-export function ReportesTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
+export function ReportesTab() {
   const toast = useToast();
   const now = new Date();
 
+  const [unidades, setUnidades] = useState<UnidadReportes[]>([]);
   const [alias, setAlias] = useState('');
   const [modo, setModo] = useState<Modo>('dia');
   const [desde, setDesde] = useState(isoDate(new Date(now.getFullYear(), now.getMonth(), 1)));
@@ -20,12 +29,26 @@ export function ReportesTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
   const [loading, setLoading] = useState(false);
   const [filas, setFilas] = useState<FilaResumenDiario[] | null>(null);
 
-  const ordenados = [...vehiculos].sort((a, b) => a.alias.localeCompare(b.alias));
-
+  // A diferencia de Mapa en vivo/Recorrido histórico, esta pestaña no
+  // necesita pegarle a Pressa/Megatrans para nada -- el selector sale
+  // directo de nuestra propia colección "vehiculos" (igual que Personal,
+  // Fichadas y Planilla ya hacen), así que lista TODAS las unidades
+  // activas de los dos proveedores aunque alguno esté caído ahora mismo.
   useEffect(() => {
-    if (!alias && ordenados.length > 0) setAlias(ordenados[0].alias);
+    pb.collection('vehiculos').getFullList<Vehiculo>({ filter: 'activo = true', sort: 'codigo' })
+      .then((lista) => {
+        const mapeadas: UnidadReportes[] = lista.map((v) => ({
+          id: v.id,
+          alias: v.codigo,
+          patente: v.patente || '',
+          proveedor: v.codigo_megatrans ? 'megatrans' : 'pressa',
+        }));
+        setUnidades(mapeadas);
+        if (!alias && mapeadas.length > 0) setAlias(mapeadas[0].alias);
+      })
+      .catch((e) => toast('No se pudo traer la lista de unidades: ' + (e instanceof Error ? e.message : ''), 'err'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vehiculos]);
+  }, []);
 
   async function buscar() {
     if (!alias || !desde || !hasta) { toast('Elegí unidad y fechas.', 'warn'); return; }
@@ -65,7 +88,7 @@ export function ReportesTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
           <div className="field">
             <label>Unidad</label>
             <select value={alias} onChange={(e) => setAlias(e.target.value)}>
-              {ordenados.map((v) => <option key={v.id} value={v.alias}>{v.alias} ({v.patente}) · {v.proveedor === 'megatrans' ? 'M' : 'P'}</option>)}
+              {unidades.map((v) => <option key={v.id} value={v.alias}>{v.alias} ({v.patente}) · {v.proveedor === 'megatrans' ? 'M' : 'P'}</option>)}
             </select>
           </div>
           <div className="field"><label>Desde</label><input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} /></div>

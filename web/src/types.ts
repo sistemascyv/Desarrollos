@@ -46,6 +46,7 @@ export interface Vehiculo extends BaseRecord {
   patente?: string;
   marca_modelo?: string;
   activo: boolean;
+  codigo_megatrans?: string; // vacío/ausente = unidad de Pressa, igual que en pb_hooks
 }
 
 export interface Cliente extends BaseRecord {
