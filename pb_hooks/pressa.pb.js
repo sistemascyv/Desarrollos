@@ -459,7 +459,7 @@ routerAdd("GET", "/api/flota/pressa/monitor", (c) => {
 // línea en el mapa. "desde"/"hasta" van como segmento de path (no query
 // string) para reusar el mismo mecanismo ya probado en producción
 // (c.pathParam, ver cheques.pb.js) en vez de arriesgar uno sin probar.
-routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
+routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta/:alias", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
 
@@ -471,109 +471,118 @@ routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
   const vid = c.pathParam("vid");
   const startDate = parseInt(c.pathParam("desde"), 10);
   const endDate = parseInt(c.pathParam("hasta"), 10);
+  const alias = c.pathParam("alias") || "";
   if (!vid || !startDate || !endDate) {
     return c.json(400, { message: "Faltan vid/desde/hasta." });
   }
-  // Este endpoint atiende UN tramo por llamada — partir un rango largo
-  // en varios tramos y pedirlos EN PARALELO es responsabilidad del
-  // frontend (ver RecorridoTab.tsx): así cada tramo pasa por su propio
-  // login y su propia conexión, y el tiempo total lo manda el tramo
-  // más lento, no la suma de todos (antes se pedían uno atrás de otro
-  // acá adentro y un rango de 20 días tardaba 2.5 minutos). Este tope
-  // es una salvaguarda para que un pedido directo a la API no le pida
-  // a Pressa un solo tramo gigante.
   const RANGO_MAXIMO_DIAS_POR_LLAMADA = 5;
   const diasPedidos = Math.ceil((endDate - startDate) / 86400);
   if (diasPedidos > RANGO_MAXIMO_DIAS_POR_LLAMADA) {
     return c.json(400, { message: "Este tramo es de " + diasPedidos + " días — cada llamada acepta hasta " + RANGO_MAXIMO_DIAS_POR_LLAMADA + " días." });
   }
 
-  const base = "https://interno.pressacloud.com/pressa_external_backend/";
-  const username = $os.getenv("PRESSA_USERNAME");
-  const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
-  const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
-  if (!username || !clientHash || !passwordHash) {
-    return c.json(502, { message: "Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor." });
+  const dao = $app.dao();
+  const pad = (n) => String(n).padStart(2, "0");
+
+  // Días (hora Argentina) ya guardados por el job nocturno para este
+  // alias, dentro del rango pedido. El resto del rango (huecos puntuales,
+  // o el día de hoy, que el job nocturno todavía no corrió) se pide en
+  // vivo a Pressa, como ya hacía esta ruta antes de este cambio.
+  const puntosGuardados = [];
+  const diasSinGuardar = []; // array de "YYYY-MM-DD" que faltan
+  if (alias) {
+    const d = new Date((startDate - 3 * 3600) * 1000);
+    const finArg = new Date((endDate - 3 * 3600) * 1000);
+    while (d.getTime() <= finArg.getTime()) {
+      const fechaDia = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
+      try {
+        const fila = dao.findFirstRecordByFilter("flota_trazado_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaDia });
+        // record.get("puntos") en un record RELEÍDO de la base no
+        // devuelve el array ya interpretado, devuelve los bytes crudos
+        // del JSON guardado -- mismo problema ya documentado en el resto
+        // de este archivo (ver el bloque Megatrans de /monitor), resuelto
+        // igual con getString()+JSON.parse().
+        let guardados = [];
+        try { guardados = JSON.parse(fila.getString("puntos") || "[]"); } catch (e) { guardados = []; }
+        guardados.forEach((p) => puntosGuardados.push(p));
+      } catch (e) {
+        diasSinGuardar.push(fechaDia);
+      }
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+  } else {
+    // Sin alias (llamada vieja, o frontend desactualizado): se pide todo
+    // en vivo, mismo comportamiento que antes de este cambio.
+    diasSinGuardar.push("__todo_en_vivo__");
   }
 
-  // Un handshake TLS que tarda de más suele ser un bache pasajero de
-  // Pressa — se reintenta una vez con más margen antes de darse por
-  // vencido (si Pressa está realmente caída, esto no la revive, pero
-  // cubre el caso de un corte de un instante).
-  let loginRes;
-  for (let intento = 1; intento <= 2 && !loginRes; intento++) {
-    try {
-      loginRes = $http.send({
-        url: base + "ws_user_login.php",
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        timeout: intento === 1 ? 20 : 35,
-        body: JSON.stringify({
-          clientHash: clientHash,
-          password: passwordHash,
-          timestamp: Math.floor(Date.now() / 1000),
-          username: username,
-        }),
-      });
-    } catch (e) {
-      if (intento === 2) {
-        return c.json(502, { message: "No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)) });
+  let puntosEnVivo = [];
+  let resumenEnVivo = { distanciaKm: 0, velocidadMax: 0, velocidadPromedio: 0 };
+  if (diasSinGuardar.length > 0) {
+    // Rango en vivo a pedir: si falta algún día, se pide TODO el rango
+    // pedido en vivo igual (más simple y robusto que pedir sub-tramos
+    // salteados) -- los puntos ya guardados de los días que sí estaban se
+    // usan de todas formas, y al combinar con dedup por timestamp no se
+    // duplican entre sí.
+    const base = "https://interno.pressacloud.com/pressa_external_backend/";
+    const username = $os.getenv("PRESSA_USERNAME");
+    const clientHash = $os.getenv("PRESSA_CLIENT_HASH");
+    const passwordHash = $os.getenv("PRESSA_PASSWORD_HASH");
+    if (!username || !clientHash || !passwordHash) {
+      return c.json(502, { message: "Faltan las variables de entorno PRESSA_USERNAME / PRESSA_CLIENT_HASH / PRESSA_PASSWORD_HASH en el servidor." });
+    }
+    let loginRes;
+    for (let intento = 1; intento <= 2 && !loginRes; intento++) {
+      try {
+        loginRes = $http.send({
+          url: base + "ws_user_login.php", method: "POST", headers: { "Content-Type": "application/json" },
+          timeout: intento === 1 ? 20 : 35,
+          body: JSON.stringify({ clientHash: clientHash, password: passwordHash, timestamp: Math.floor(Date.now() / 1000), username: username }),
+        });
+      } catch (e) {
+        if (intento === 2) return c.json(502, { message: "No se pudo conectar con Pressa (login): " + (e && e.message ? e.message : String(e)) });
       }
     }
-  }
-  const loginBody = loginRes.json || {};
-  if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
-    return c.json(502, { message: "Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)) });
-  }
-  const sessionKey = loginBody.data.sessionKey;
+    const loginBody = loginRes.json || {};
+    if (loginRes.statusCode !== 200 || loginBody.errorCode !== 0) {
+      return c.json(502, { message: "Login a Pressa falló: " + (loginBody.displayMsg || ("HTTP " + loginRes.statusCode)) });
+    }
+    const sessionKey = loginBody.data.sessionKey;
 
-  let histRes;
-  try {
-    histRes = $http.send({
-      url: base + "ws_report_historic.php",
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      timeout: 40,
-      body: JSON.stringify({
-        clientHash: clientHash,
-        sessionKey: sessionKey,
-        timestamp: Math.floor(Date.now() / 1000),
-        vid: vid,
-        startDate: startDate,
-        endDate: endDate,
-        minSpeed: 0,
-        maxSpeed: 250,
-        skip: "0",
-      }),
-    });
-  } catch (e) {
-    return c.json(502, { message: "No se pudo conectar con Pressa (histórico): " + (e && e.message ? e.message : String(e)) });
-  }
-  const histBody = histRes.json || {};
-  if (histRes.statusCode !== 200 || histBody.errorCode !== 0) {
-    return c.json(502, { message: "Pressa devolvió un error: " + (histBody.displayMsg || ("HTTP " + histRes.statusCode)) });
+    let histRes;
+    try {
+      histRes = $http.send({
+        url: base + "ws_report_historic.php", method: "POST", headers: { "Content-Type": "application/json" }, timeout: 40,
+        body: JSON.stringify({ clientHash: clientHash, sessionKey: sessionKey, timestamp: Math.floor(Date.now() / 1000), vid: vid, startDate: startDate, endDate: endDate, minSpeed: 0, maxSpeed: 250, skip: "0" }),
+      });
+    } catch (e) {
+      return c.json(502, { message: "No se pudo conectar con Pressa (histórico): " + (e && e.message ? e.message : String(e)) });
+    }
+    const histBody = histRes.json || {};
+    if (histRes.statusCode !== 200 || histBody.errorCode !== 0) {
+      return c.json(502, { message: "Pressa devolvió un error: " + (histBody.displayMsg || ("HTTP " + histRes.statusCode)) });
+    }
+    const data = histBody.data || {};
+    const eventos = data.events || [];
+    puntosEnVivo = eventos
+      .map((e) => ({ lat: e.location && typeof e.location.lat === "number" ? e.location.lat : null, lng: e.location && typeof e.location.lng === "number" ? e.location.lng : null, timestamp: e.datetime || null, velocidad: e.speed || 0 }))
+      .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
+    const general = data.general || {};
+    resumenEnVivo = { distanciaKm: general.totalDist || 0, velocidadMax: general.maxSpeed || 0, velocidadPromedio: general.midSpeed || 0 };
   }
 
-  const data = histBody.data || {};
-  const eventos = data.events || [];
-  let puntos = eventos
-    .map((e) => ({
-      lat: e.location && typeof e.location.lat === "number" ? e.location.lat : null,
-      lng: e.location && typeof e.location.lng === "number" ? e.location.lng : null,
-      timestamp: e.datetime || null,
-      velocidad: e.speed || 0,
-    }))
-    .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
+  // Combinar guardado + en vivo, dedup por timestamp (si un día estaba
+  // tanto guardado como en el rango en vivo pedido de más arriba, no se
+  // duplica) y orden ascendente por tiempo.
+  const vistos = new Set();
+  let puntos = [...puntosGuardados, ...puntosEnVivo].filter((p) => {
+    const clave = p.timestamp + "|" + p.lat + "|" + p.lng;
+    if (vistos.has(clave)) return false;
+    vistos.add(clave);
+    return true;
+  });
+  puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
-  // Una unidad muy activa en 5 días puede traer bastantes puntos — se
-  // afinan a una muestra pareja (conservando siempre el primero y el
-  // último) para que la respuesta no se vuelva pesada. Este recorte
-  // también afecta la precisión de las paradas que el frontend detecta
-  // sobre estos puntos (una muestra muy espaciada puede perder paradas
-  // cortas) -- 4000 alcanza sin recortar la ventana de 3 días que pide
-  // el frontend a la densidad real medida; un pedido directo con una
-  // ventana más larga puede seguir recortando. El frontend, que junta
-  // varios tramos, hace su propio recorte adicional sobre el total.
   const MAX_PUNTOS = 4000;
   if (puntos.length > MAX_PUNTOS) {
     const paso = Math.ceil(puntos.length / MAX_PUNTOS);
@@ -583,16 +592,22 @@ routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
     puntos = afinados;
   }
 
-  const general = data.general || {};
-  return c.json(200, {
-    total: data.total || eventos.length,
-    puntos: puntos,
-    resumen: {
-      distanciaKm: general.totalDist || 0,
-      velocidadMax: general.maxSpeed || 0,
-      velocidadPromedio: general.midSpeed || 0,
-    },
-  });
+  const velocidadesTodas = puntos.map((p) => p.velocidad).filter((v) => typeof v === "number" && !isNaN(v));
+  const resumen = puntosGuardados.length > 0
+    ? {
+        // Si hubo algo guardado, el resumen se recalcula sobre el total
+        // combinado (el resumen que trae Pressa en vivo es solo del
+        // tramo en vivo pedido, no del total) -- mismo criterio de
+        // cálculo que ya usa la ruta de Megatrans más abajo en este
+        // archivo (que siempre calculó su propio resumen, nunca confió
+        // en uno ajeno).
+        distanciaKm: resumenEnVivo.distanciaKm, // el total de km real sigue saliendo de /api/flota/km-real, no de acá (mismo criterio que antes)
+        velocidadMax: velocidadesTodas.length ? Math.max(...velocidadesTodas) : 0,
+        velocidadPromedio: velocidadesTodas.length ? (velocidadesTodas.reduce((a, b) => a + b, 0) / velocidadesTodas.length) : 0,
+      }
+    : resumenEnVivo;
+
+  return c.json(200, { total: puntos.length, puntos: puntos, resumen: resumen });
 }, $apis.requireRecordAuth("usuarios"));
 
 // GET /api/flota/megatrans/historico/:idgps/:desde/:hasta -> recorrido
@@ -612,7 +627,7 @@ routerAdd("GET", "/api/flota/pressa/historico/:vid/:desde/:hasta", (c) => {
 // esa forma particular, no asumir que status:200 es siempre éxito), y
 // los puntos vienen ordenados del más nuevo al más viejo (al revés que
 // el resto de este archivo, se reordenan antes de responder).
-routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
+routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta/:alias", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
 
@@ -624,171 +639,140 @@ routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
   const idgps = c.pathParam("idgps");
   const startDate = parseInt(c.pathParam("desde"), 10);
   const endDate = parseInt(c.pathParam("hasta"), 10);
+  const alias = c.pathParam("alias") || "";
   if (!idgps || !startDate || !endDate) {
     return c.json(400, { message: "Faltan idgps/desde/hasta." });
   }
-  // Megatrans rechaza de plano más de 15 días por llamada -- este tope,
-  // más chico, es una salvaguarda para que un pedido directo a este
-  // hook no le pida a Megatrans un tramo que ya se sabe que va a
-  // rechazar (el frontend, en RecorridoTab.tsx, pide de a 3 días).
   const RANGO_MAXIMO_DIAS_POR_LLAMADA = 10;
   const diasPedidos = Math.ceil((endDate - startDate) / 86400);
   if (diasPedidos > RANGO_MAXIMO_DIAS_POR_LLAMADA) {
     return c.json(400, { message: "Este tramo es de " + diasPedidos + " días — cada llamada acepta hasta " + RANGO_MAXIMO_DIAS_POR_LLAMADA + " días." });
   }
 
-  const mtApikey = $os.getenv("MEGATRANS_APIKEY");
-  const mtUsername = $os.getenv("MEGATRANS_USERNAME");
-  const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
-  if (!mtApikey || !mtUsername || !mtPassword) {
-    return c.json(502, { message: "Faltan las variables de entorno MEGATRANS_APIKEY / MEGATRANS_USERNAME / MEGATRANS_PASSWORD en el servidor." });
-  }
-
-  const mtApiBase = "https://api.service24gps.com/api/v1/";
-  const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
   const dao = $app.dao();
-  const ahoraUnix = Math.floor(Date.now() / 1000);
+  const pad = (n) => String(n).padStart(2, "0");
 
-  // record.get("campoJson") en un record RELEÍDO de la base no devuelve
-  // el objeto interpretado: devuelve los bytes crudos del JSON guardado
-  // -- mismo problema ya resuelto en el resto de este archivo y en
-  // km_real.pb.js, decodificando con getString()+JSON.parse().
-  const leerDatosCache = (row) => {
-    try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; }
-  };
-
-  const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
-  const TOKEN_MARGEN_SEGUNDOS = 600;
-  let tokenRow = null;
-  try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
-  let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS))
-    ? leerDatosCache(tokenRow).token
-    : null;
-
-  const invalidarTokenMegatransCache = () => {
-    try {
-      const filaVieja = tokenRow || dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'");
-      if (filaVieja) {
-        filaVieja.set("actualizado", 0);
-        dao.saveRecord(filaVieja);
+  const puntosGuardados = [];
+  const diasSinGuardar = [];
+  if (alias) {
+    const d = new Date((startDate - 3 * 3600) * 1000);
+    const finArg = new Date((endDate - 3 * 3600) * 1000);
+    while (d.getTime() <= finArg.getTime()) {
+      const fechaDia = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate());
+      try {
+        const fila = dao.findFirstRecordByFilter("flota_trazado_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaDia });
+        // record.get("puntos") en un record RELEÍDO de la base no
+        // devuelve el array ya interpretado, devuelve los bytes crudos
+        // del JSON guardado -- mismo problema ya documentado en el resto
+        // de este archivo (ver el bloque Megatrans de /monitor), resuelto
+        // igual con getString()+JSON.parse().
+        let guardados = [];
+        try { guardados = JSON.parse(fila.getString("puntos") || "[]"); } catch (e) { guardados = []; }
+        guardados.forEach((p) => puntosGuardados.push(p));
+      } catch (e) {
+        diasSinGuardar.push(fechaDia);
       }
-    } catch (e) { /* no bloquear el flujo principal por esto */ }
-  };
-
-  if (!mtToken) {
-    try {
-      const tokenRes = $http.send({
-        url: mtApiBase + "gettoken",
-        method: "POST",
-        timeout: 20,
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }),
-      });
-      const tokenBody = tokenRes.json || {};
-      if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
-        mtToken = tokenBody.data;
-        const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
-        const registro = tokenRow || new Record(coleccionCache);
-        registro.set("clave", "megatrans_token");
-        registro.set("datos", { token: mtToken });
-        registro.set("actualizado", ahoraUnix);
-        dao.saveRecord(registro);
-      }
-    } catch (e) { mtToken = null; }
-  }
-  if (!mtToken) {
-    return c.json(502, { message: "No se pudo autenticar con Megatrans." });
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+  } else {
+    diasSinGuardar.push("__todo_en_vivo__");
   }
 
-  // "aaaa-mm-dd hh:mm:ss" en hora local Argentina -- mismo criterio que
-  // fechaHoraArgentina() de km_real.pb.js (no se puede importar entre
-  // hooks, PocketBase corre cada routerAdd en su propio contexto -- ver
-  // el comentario al inicio de este archivo).
-  function fechaHoraArgentina(unixSeconds) {
-    const d = new Date((unixSeconds - 3 * 3600) * 1000);
-    const pad = (n) => String(n).padStart(2, "0");
-    return {
-      fecha: d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()),
-      hora: pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()),
+  let puntosEnVivo = [];
+  if (diasSinGuardar.length > 0) {
+    const mtApikey = $os.getenv("MEGATRANS_APIKEY");
+    const mtUsername = $os.getenv("MEGATRANS_USERNAME");
+    const mtPassword = $os.getenv("MEGATRANS_PASSWORD");
+    if (!mtApikey || !mtUsername || !mtPassword) {
+      return c.json(502, { message: "Faltan las variables de entorno MEGATRANS_APIKEY / MEGATRANS_USERNAME / MEGATRANS_PASSWORD en el servidor." });
+    }
+    const mtApiBase = "https://api.service24gps.com/api/v1/";
+    const formBody = (campos) => Object.keys(campos).map((k) => k + "=" + encodeURIComponent(campos[k])).join("&");
+    const ahoraUnix = Math.floor(Date.now() / 1000);
+    const leerDatosCache = (row) => { try { return JSON.parse(row.getString("datos") || "{}"); } catch (e) { return {}; } };
+
+    const TOKEN_VIDA_SEGUNDOS = 6 * 3600;
+    const TOKEN_MARGEN_SEGUNDOS = 600;
+    let tokenRow = null;
+    try { tokenRow = dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'"); } catch (e) { tokenRow = null; }
+    let mtToken = (tokenRow && (ahoraUnix - tokenRow.getInt("actualizado")) < (TOKEN_VIDA_SEGUNDOS - TOKEN_MARGEN_SEGUNDOS)) ? leerDatosCache(tokenRow).token : null;
+    const invalidarTokenMegatransCache = () => {
+      try {
+        const filaVieja = tokenRow || dao.findFirstRecordByFilter("pressa_cache", "clave = 'megatrans_token'");
+        if (filaVieja) { filaVieja.set("actualizado", 0); dao.saveRecord(filaVieja); }
+      } catch (e) { /* no bloquear el flujo principal por esto */ }
     };
-  }
-  const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(startDate);
-  const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(endDate);
+    if (!mtToken) {
+      try {
+        const tokenRes = $http.send({ url: mtApiBase + "gettoken", method: "POST", timeout: 20, headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: formBody({ apikey: mtApikey, token: "", username: mtUsername, password: mtPassword }) });
+        const tokenBody = tokenRes.json || {};
+        if (tokenRes.statusCode === 200 && tokenBody.status === 200 && tokenBody.data) {
+          mtToken = tokenBody.data;
+          const coleccionCache = dao.findCollectionByNameOrId("pressa_cache");
+          const registro = tokenRow || new Record(coleccionCache);
+          registro.set("clave", "megatrans_token"); registro.set("datos", { token: mtToken }); registro.set("actualizado", ahoraUnix);
+          dao.saveRecord(registro);
+        }
+      } catch (e) { mtToken = null; }
+    }
+    if (!mtToken) return c.json(502, { message: "No se pudo autenticar con Megatrans." });
 
-  let histRes;
-  try {
-    histRes = $http.send({
-      url: mtApiBase + "history/get",
-      method: "POST",
-      timeout: 40,
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: formBody({
-        apikey: mtApikey,
-        token: mtToken,
-        equipo: idgps,
-        fechaIni: fechaDesde + " " + horaDesde,
-        fechaFin: fechaHasta + " " + horaHasta,
-        format: "DateTime",
-      }),
-    });
-  } catch (e) {
-    return c.json(502, { message: "No se pudo conectar con Megatrans (histórico): " + (e && e.message ? e.message : String(e)) });
-  }
-  const histBody = histRes.json || {};
-  if (histRes.statusCode !== 200 || histBody.status !== 200) {
-    invalidarTokenMegatransCache();
-    return c.json(502, { message: "Megatrans devolvió un error: HTTP " + histRes.statusCode });
-  }
-  if (!Array.isArray(histBody.data)) {
-    // Respuesta "blanda" de error -- status 200 pero data no es la lista
-    // esperada (ej. {"error":"Cannot query more than 15 days"}). No es
-    // un problema de token, así que NO se invalida el cache acá.
-    const mensaje = (histBody.data && histBody.data.error) || "formato de respuesta inesperado";
-    return c.json(502, { message: "Megatrans no pudo traer el histórico: " + mensaje });
+    function fechaHoraArgentina(unixSeconds) {
+      const d = new Date((unixSeconds - 3 * 3600) * 1000);
+      return { fecha: d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()), hora: pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()) };
+    }
+    const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(startDate);
+    const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(endDate);
+
+    let histRes;
+    try {
+      histRes = $http.send({
+        url: mtApiBase + "history/get", method: "POST", timeout: 40, headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formBody({ apikey: mtApikey, token: mtToken, equipo: idgps, fechaIni: fechaDesde + " " + horaDesde, fechaFin: fechaHasta + " " + horaHasta, format: "DateTime" }),
+      });
+    } catch (e) {
+      return c.json(502, { message: "No se pudo conectar con Megatrans (histórico): " + (e && e.message ? e.message : String(e)) });
+    }
+    const histBody = histRes.json || {};
+    if (histRes.statusCode !== 200 || histBody.status !== 200) {
+      invalidarTokenMegatransCache();
+      return c.json(502, { message: "Megatrans devolvió un error: HTTP " + histRes.statusCode });
+    }
+    if (!Array.isArray(histBody.data)) {
+      const mensaje = (histBody.data && histBody.data.error) || "formato de respuesta inesperado";
+      return c.json(502, { message: "Megatrans no pudo traer el histórico: " + mensaje });
+    }
+    const decodificarEntidadesHtml = (s) => String(s || "")
+      .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
+      .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ntilde;/g, "ñ")
+      .replace(/&Aacute;/g, "Á").replace(/&Eacute;/g, "É").replace(/&Iacute;/g, "Í")
+      .replace(/&Oacute;/g, "Ó").replace(/&Uacute;/g, "Ú").replace(/&Ntilde;/g, "Ñ")
+      .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+    puntosEnVivo = histBody.data
+      .map((d) => {
+        const lat = parseFloat(d.latitud);
+        const lng = parseFloat(d.longitud);
+        const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
+        const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
+        const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
+        return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0, domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null };
+      })
+      .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
   }
 
-  // Domicilio viene con entidades HTML (ej. "Jos&eacute;") -- se
-  // decodifican las más comunes en español antes de mostrarlo.
-  const decodificarEntidadesHtml = (s) => String(s || "")
-    .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
-    .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ntilde;/g, "ñ")
-    .replace(/&Aacute;/g, "Á").replace(/&Eacute;/g, "É").replace(/&Iacute;/g, "Í")
-    .replace(/&Oacute;/g, "Ó").replace(/&Uacute;/g, "Ú").replace(/&Ntilde;/g, "Ñ")
-    .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
-
-  let puntos = histBody.data
-    .map((d) => {
-      const lat = parseFloat(d.latitud);
-      const lng = parseFloat(d.longitud);
-      const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
-      const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
-      const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
-      return {
-        lat: isNaN(lat) ? null : lat,
-        lng: isNaN(lng) ? null : lng,
-        timestamp: timestamp,
-        velocidad: parseFloat(d.velocidad) || 0,
-        domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null,
-      };
-    })
-    .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
-
-  // Megatrans devuelve del más nuevo al más viejo -- el resto de este
-  // archivo y el frontend asumen orden ascendente por tiempo.
+  const vistos = new Set();
+  let puntos = [...puntosGuardados, ...puntosEnVivo].filter((p) => {
+    const clave = p.timestamp + "|" + p.lat + "|" + p.lng;
+    if (vistos.has(clave)) return false;
+    vistos.add(clave);
+    return true;
+  });
   puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 
-  // Se calcula ANTES del recorte de abajo, sobre todos los puntos --
-  // si se calculara después, un pico real de velocidad podría no
-  // sobrevivir el recorte y la velocidad máxima reportada saldría más
-  // baja que la real.
   const velocidades = puntos.map((p) => p.velocidad).filter((v) => typeof v === "number" && !isNaN(v));
   const velocidadMax = velocidades.length ? Math.max(...velocidades) : 0;
   const velocidadPromedio = velocidades.length ? (velocidades.reduce((a, b) => a + b, 0) / velocidades.length) : 0;
 
-  // Mismo criterio de recorte que la ruta de Pressa (ver más arriba en
-  // este archivo). También afecta la precisión de las paradas que el
-  // frontend detecta sobre estos puntos -- 4000 alcanza sin recortar la
-  // ventana de 3 días que pide el frontend a la densidad real medida.
   const MAX_PUNTOS = 4000;
   if (puntos.length > MAX_PUNTOS) {
     const paso = Math.ceil(puntos.length / MAX_PUNTOS);
@@ -798,17 +782,5 @@ routerAdd("GET", "/api/flota/megatrans/historico/:idgps/:desde/:hasta", (c) => {
     puntos = afinados;
   }
 
-  return c.json(200, {
-    total: puntos.length,
-    puntos: puntos,
-    resumen: {
-      // No se calcula acá -- el total confiable de km sale de
-      // /api/flota/km-real para los dos proveedores por igual, este
-      // campo queda sin usar (mismo criterio que ya es cierto hoy para
-      // la ruta de Pressa: el frontend nunca lee resumen.distanciaKm).
-      distanciaKm: 0,
-      velocidadMax: velocidadMax,
-      velocidadPromedio: velocidadPromedio,
-    },
-  });
+  return c.json(200, { total: puntos.length, puntos: puntos, resumen: { distanciaKm: 0, velocidadMax: velocidadMax, velocidadPromedio: velocidadPromedio } });
 }, $apis.requireRecordAuth("usuarios"));

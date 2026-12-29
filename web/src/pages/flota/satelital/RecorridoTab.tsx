@@ -209,7 +209,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
         }
         const resultados = await conConcurrenciaLimitada(ventanas, CONCURRENCIA_MAXIMA, ([ini, fin]) =>
           pb.send<{ puntos: PuntoRuta[]; resumen: { distanciaKm: number; velocidadMax: number; velocidadPromedio: number } }>(
-            `${baseHistorico}/${vid}/${ini}/${fin}`,
+            `${baseHistorico}/${vid}/${ini}/${fin}/${encodeURIComponent(vSel.alias)}`,
             { method: 'GET' },
           ),
         );
@@ -308,7 +308,7 @@ export function RecorridoTab({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
           <button onClick={buscar} disabled={loading}>{loading ? 'Buscando…' : 'Buscar'}</button>
         </div>
         <div className="hint" style={{ marginTop: 6 }}>
-          El trazado en el mapa se arma en tramos de 3 días, hasta 3 a la vez (máximo 31 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
+          Los días ya guardados por el sistema responden al instante; el resto se pide en vivo en tramos de 3 días, hasta 3 a la vez (máximo 31 días por búsqueda) — si algún tramo puntual no responde, se avisa y se muestra el resto igual. El total de km se calcula aparte y no se ve afectado por esto.
         </div>
       </div>
 
