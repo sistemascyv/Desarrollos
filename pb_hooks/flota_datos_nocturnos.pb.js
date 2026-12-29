@@ -425,7 +425,13 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
             const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
             const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
             const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
-            return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0 };
+            const decodificarEntidadesHtml = (s) => String(s || "")
+              .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
+              .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ntilde;/g, "ñ")
+              .replace(/&Aacute;/g, "Á").replace(/&Eacute;/g, "É").replace(/&Iacute;/g, "Í")
+              .replace(/&Oacute;/g, "Ó").replace(/&Uacute;/g, "Ú").replace(/&Ntilde;/g, "Ñ")
+              .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+            return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0, domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null };
           })
           .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
         puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
@@ -703,7 +709,13 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
               const fechaHoraTexto = (d.fecha && d.hora) ? (d.fecha + " " + d.hora) : null;
               const m = fechaHoraTexto ? /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(fechaHoraTexto) : null;
               const timestamp = m ? (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000 + 3 * 3600) : null;
-              return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0 };
+              const decodificarEntidadesHtml = (s) => String(s || "")
+                .replace(/&aacute;/g, "á").replace(/&eacute;/g, "é").replace(/&iacute;/g, "í")
+                .replace(/&oacute;/g, "ó").replace(/&uacute;/g, "ú").replace(/&ntilde;/g, "ñ")
+                .replace(/&Aacute;/g, "Á").replace(/&Eacute;/g, "É").replace(/&Iacute;/g, "Í")
+                .replace(/&Oacute;/g, "Ó").replace(/&Uacute;/g, "Ú").replace(/&Ntilde;/g, "Ñ")
+                .replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+              return { lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, timestamp: timestamp, velocidad: parseFloat(d.velocidad) || 0, domicilio: d.domicilio ? decodificarEntidadesHtml(d.domicilio) : null };
             })
             .filter((p) => p.lat !== null && p.lng !== null && !(p.lat === 0 && p.lng === 0));
           puntos.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));

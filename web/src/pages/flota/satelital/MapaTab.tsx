@@ -121,7 +121,7 @@ function FlotaMapa({ vehiculos }: { vehiculos: VehiculoPressa[] }) {
       const desde = Math.floor(medianoche.getTime() / 1000);
       const hasta = Math.floor(ahora.getTime() / 1000);
       const res = await pb.send<{ puntos: PuntoRuta[]; resumen: { distanciaKm: number } }>(
-        `/api/flota/pressa/historico/${v.id}/${desde}/${hasta}`,
+        `/api/flota/pressa/historico/${v.id}/${desde}/${hasta}/${encodeURIComponent(v.alias)}`,
         { method: 'GET' },
       );
       if (polylineRef.current) { polylineRef.current.remove(); polylineRef.current = null; }
