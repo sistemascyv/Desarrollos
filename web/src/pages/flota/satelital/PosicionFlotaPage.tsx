@@ -6,6 +6,7 @@ import { type VehiculoPressa } from './types';
 import { MapaTab } from './MapaTab';
 import { RecorridoTab } from './RecorridoTab';
 import { KmRealTab } from './KmRealTab';
+import { ReportesTab } from './ReportesTab';
 
 const ACTUALIZACION_MS = 60000; // 1 minuto
 
@@ -13,6 +14,7 @@ const TABS = [
   { id: 'mapa', label: 'Mapa en vivo' },
   { id: 'recorrido', label: 'Recorrido histórico' },
   { id: 'km', label: 'Km real' },
+  { id: 'reportes', label: 'Reportes' },
 ];
 
 export function PosicionFlotaPage() {
@@ -94,6 +96,7 @@ export function PosicionFlotaPage() {
         <>
           {tab === 'mapa' && <MapaTab vehiculos={vehiculos} />}
           {tab === 'recorrido' && <RecorridoTab vehiculos={vehiculos} />}
+          {tab === 'reportes' && <ReportesTab vehiculos={vehiculos} />}
         </>
       )}
     </main>

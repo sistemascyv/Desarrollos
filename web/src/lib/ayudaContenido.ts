@@ -184,14 +184,15 @@ export const AYUDA_MODULOS: Record<string, AyudaModulo> = {
     titulo: 'Posición de Flota',
     resumen: 'Monitoreo satelital de los camiones en vivo, conectado con los sistemas externos Pressa y Megatrans.',
     pasos: [
-      'Tiene 3 pestañas: Mapa en vivo, Recorrido histórico y Km real.',
+      'Tiene 4 pestañas: Mapa en vivo, Recorrido histórico, Km real y Reportes.',
       '"Mapa en vivo" se actualiza sola cada 1 minuto mientras estás en esa pestaña — no hace falta refrescar la página.',
       '"Recorrido histórico" te deja elegir un vehículo y ver por dónde anduvo.',
       '"Km real" arma un reporte de kilómetros recorridos, independiente de las otras pestañas.',
+      '"Reportes" muestra, por unidad, km/horas de uso/paradas/velocidad agrupados por día, semana o mes — sale de los datos que el sistema guarda solo todas las noches, no de una consulta en vivo.',
     ],
     tips: [
       'La actualización automática solo corre en la pestaña que tenés abierta — al cambiar de pestaña se corta la de antes y arranca la nueva.',
-      'Para unidades Megatrans, "Recorrido histórico" todavía muestra solo el total de km — el trazado en el mapa está disponible únicamente para unidades Pressa.',
+      'En "Reportes", si una unidad no tiene datos para un día puntual, es porque el guardado nocturno de esa noche falló para esa unidad — se reintenta una vez a las 6 AM, pero puede quedar un hueco real si vuelve a fallar.',
     ],
   },
   reportes: {
