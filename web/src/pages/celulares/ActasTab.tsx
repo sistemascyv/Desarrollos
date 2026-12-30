@@ -46,7 +46,7 @@ export function ActasTab() {
             <tr key={m.id}>
               <td>{fechaSola(m.fecha)}</td>
               <td>{m.expand?.equipo?.codigo}</td>
-              <td>{m.expand?.persona?.nombre || '—'}</td>
+              <td>{m.expand?.persona?.nombre || m.responsable_externo || '—'}</td>
               <td>
                 <button className="small secondary" onClick={() => navigate(`/rrhh/celulares/acta/${m.id}`)}>Ver/Imprimir</button>
                 {' '}

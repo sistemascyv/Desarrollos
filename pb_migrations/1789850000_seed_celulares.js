@@ -12,12 +12,14 @@
 // de alta a mano a medida que se entregan. VIEJO-001..VIEJO-038 son
 // equipos anteriores (sin codigo propio en la planilla vieja) que siguen
 // en uso sin devolver -- se les asigna un codigo provisorio para poder
-// representarlos en el sistema nuevo, editable despues. 14 equipos tienen
-// IMEI faltante o con formato invalido (se importan igual, en blanco o
-// tal cual figuraba, nunca inventado) y se pueden corregir mas adelante
-// desde el alta de equipo. responsable_externo cubre a quienes tienen un
-// equipo entregado pero no son empleados en fichadas_legajos (oficinas,
-// sectores, familiares de los dueños).
+// representarlos en el sistema nuevo, editable despues. 18 equipos tienen
+// IMEI problematico (15 faltantes, 2 con largo invalido, 1 con digito
+// verificador invalido -- se importan igual, tal cual figuraba en la
+// planilla, nunca inventado). No hay pantalla de edicion de equipos
+// todavia: corregirlos por ahora requiere entrar al admin de PocketBase.
+// responsable_externo cubre a quienes tienen un equipo entregado pero no
+// son empleados en fichadas_legajos (oficinas, sectores, familiares de
+// los dueños).
 migrate((db) => {
   const dao = new Dao(db);
 

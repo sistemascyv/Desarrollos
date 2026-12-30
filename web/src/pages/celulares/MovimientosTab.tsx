@@ -97,7 +97,26 @@ export function MovimientosTab() {
     return equipos.filter((e) => e.estado === 'entregado' && personaIdPorEquipo[e.id] === personaId);
   }, [equipos, personaId, personaIdPorEquipo]);
 
+  // Línea que tiene hoy el equipo marcado como "anterior" (según su última
+  // entrega vigente) -- el servidor acepta reutilizarla en la entrega nueva
+  // (el chip se pasa al equipo nuevo), así que hay que ofrecerla además de
+  // las libres.
+  const lineaDelEquipoAnterior = useMemo(() => {
+    if (!equipoAnteriorId) return null;
+    const ultima = movimientos
+      .filter((m) => m.tipo === 'entrega' && !m.anulado && m.equipo === equipoAnteriorId)
+      .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))[0];
+    if (!ultima || !ultima.linea) return null;
+    return lineas.find((l) => l.id === ultima.linea) || null;
+  }, [movimientos, lineas, equipoAnteriorId]);
+
   const lineasLibres = useMemo(() => lineas.filter((l) => l.estado === 'libre'), [lineas]);
+  const lineasParaElegir = useMemo(() => {
+    if (lineaDelEquipoAnterior && !lineasLibres.some((l) => l.id === lineaDelEquipoAnterior.id)) {
+      return [lineaDelEquipoAnterior, ...lineasLibres];
+    }
+    return lineasLibres;
+  }, [lineasLibres, lineaDelEquipoAnterior]);
 
   function limpiarFormulario() {
     setEquipoId(''); setPersonaId(''); setLineaId(''); setRetiraAnterior(false);
@@ -109,6 +128,10 @@ export function MovimientosTab() {
     if (!equipoId) { toast('Elegí un equipo.', 'err'); return; }
     if (tipo === 'entrega' && !personaId && !responsableExterno.trim()) {
       toast('Elegí una persona o escribí un responsable externo.', 'err');
+      return;
+    }
+    if (tipo === 'entrega' && retiraAnterior && !equipoAnteriorId) {
+      toast('Marcaste que devuelve un equipo anterior pero no elegiste cuál.', 'err');
       return;
     }
     setGuardando(true);
@@ -209,7 +232,11 @@ export function MovimientosTab() {
               <label>Línea (opcional)</label>
               <select value={lineaId} onChange={(e) => setLineaId(e.target.value)}>
                 <option value="">— sin línea —</option>
-                {lineasLibres.map((l) => <option key={l.id} value={l.id}>{l.numero}</option>)}
+                {lineasParaElegir.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.numero}{lineaDelEquipoAnterior?.id === l.id ? ' (mismo chip del equipo anterior)' : ''}
+                  </option>
+                ))}
               </select>
             </div>
           )}
