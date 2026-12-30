@@ -22,6 +22,10 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
   const ayerArg = new Date(Date.UTC(hoyArg.getUTCFullYear(), hoyArg.getUTCMonth(), hoyArg.getUTCDate() - 1));
   const pad = (n) => String(n).padStart(2, "0");
   const fechaAyer = ayerArg.getUTCFullYear() + "-" + pad(ayerArg.getUTCMonth() + 1) + "-" + pad(ayerArg.getUTCDate());
+  // Fecha del día anterior a ayer -- se usa como contexto para no cortar por
+  // la mitad una parada que arrancó antes de medianoche (ver calcularAgregados).
+  const anteayerArg = new Date(Date.UTC(hoyArg.getUTCFullYear(), hoyArg.getUTCMonth(), hoyArg.getUTCDate() - 2));
+  const fechaAnteayer = anteayerArg.getUTCFullYear() + "-" + pad(anteayerArg.getUTCMonth() + 1) + "-" + pad(anteayerArg.getUTCDate());
   // Unix seconds del rango (medianoche a medianoche hora Argentina = +3hs en UTC).
   const desdeUnix = Math.floor(Date.UTC(ayerArg.getUTCFullYear(), ayerArg.getUTCMonth(), ayerArg.getUTCDate(), 3, 0, 0) / 1000);
   const hastaUnix = desdeUnix + 86400 - 1;
@@ -45,7 +49,7 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
   // -- mismo algoritmo, mismos umbrales. Devuelve también horas_uso,
   // hora_inicio/fin de actividad, velocidad máxima y minutos de exceso,
   // que el frontend no necesita calcular (son propios de este job).
-  function calcularAgregados(puntos) {
+  function calcularAgregados(puntos, puntosContexto) {
     const ordenados = puntos
       .filter((p) => p.timestamp !== null && p.timestamp !== undefined)
       .sort((a, b) => a.timestamp - b.timestamp);
@@ -58,11 +62,23 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
       };
     }
 
+    // Para detectar una parada que arrancó antes de medianoche y sigue hoy,
+    // se antepone la cola del día anterior (ya guardada anoche) solo como
+    // contexto para esta detección -- la parada se atribuye completa al día
+    // en que TERMINA, así que cerrarCorridaSiAplica descarta cualquier
+    // corrida que termine antes del primer punto de hoy (esa ya se contó en
+    // el resumen de ayer).
+    const contexto = (puntosContexto || [])
+      .filter((p) => p.timestamp !== null && p.timestamp !== undefined)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const conContexto = contexto.concat(ordenados);
+
     let paradasCantidad = 0;
     let paradasDuracionSeg = 0;
     function cerrarCorridaSiAplica(desde, hasta) {
-      const primero = ordenados[desde];
-      const ultimo = ordenados[hasta];
+      const primero = conContexto[desde];
+      const ultimo = conContexto[hasta];
+      if (ultimo.timestamp < ordenados[0].timestamp) return;
       const duracionSeg = ultimo.timestamp - primero.timestamp;
       if (duracionSeg >= UMBRAL_DURACION_PARADA_SEGUNDOS) {
         paradasCantidad++;
@@ -70,10 +86,10 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
       }
     }
     let corridaInicio = null;
-    for (let i = 0; i < ordenados.length; i++) {
+    for (let i = 0; i < conContexto.length; i++) {
       if (corridaInicio !== null) {
-        const anterior = ordenados[i - 1];
-        const actual = ordenados[i];
+        const anterior = conContexto[i - 1];
+        const actual = conContexto[i];
         const gapSeg = actual.timestamp - anterior.timestamp;
         const gapMetros = distanciaMetros(anterior.lat, anterior.lng, actual.lat, actual.lng);
         if (gapSeg > MAX_GAP_SEGUNDOS || gapMetros > MAX_GAP_METROS) {
@@ -81,7 +97,7 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
           corridaInicio = null;
         }
       }
-      const detenido = ordenados[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
+      const detenido = conContexto[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
       if (detenido && corridaInicio === null) {
         corridaInicio = i;
       } else if (!detenido && corridaInicio !== null) {
@@ -89,7 +105,7 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
         corridaInicio = null;
       }
     }
-    if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, ordenados.length - 1);
+    if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, conContexto.length - 1);
 
     // Horas de uso: suma de los intervalos entre puntos consecutivos
     // (dentro de la misma corrida, mismo corte de hueco que arriba)
@@ -138,7 +154,12 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
   }
 
   function guardarFilas(alias, proveedor, puntos, km) {
-    const agregados = calcularAgregados(puntos);
+    let puntosContexto = [];
+    try {
+      const filaAnterior = dao.findFirstRecordByFilter("flota_trazado_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaAnteayer });
+      if (filaAnterior) puntosContexto = JSON.parse(filaAnterior.getString("puntos") || "[]");
+    } catch (e) { puntosContexto = []; }
+    const agregados = calcularAgregados(puntos, puntosContexto);
     try {
       const colTrazado = dao.findCollectionByNameOrId("flota_trazado_diario");
       let filaTrazado = null;
@@ -510,6 +531,10 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
   const ayerArg = new Date(Date.UTC(hoyArg.getUTCFullYear(), hoyArg.getUTCMonth(), hoyArg.getUTCDate() - 1));
   const pad = (n) => String(n).padStart(2, "0");
   const fechaAyer = ayerArg.getUTCFullYear() + "-" + pad(ayerArg.getUTCMonth() + 1) + "-" + pad(ayerArg.getUTCDate());
+  // Fecha del día anterior a ayer -- contexto para no cortar paradas que
+  // cruzan medianoche (ver calcularAgregados, mismo criterio que el cron de las 4am).
+  const anteayerArg = new Date(Date.UTC(hoyArg.getUTCFullYear(), hoyArg.getUTCMonth(), hoyArg.getUTCDate() - 2));
+  const fechaAnteayer = anteayerArg.getUTCFullYear() + "-" + pad(anteayerArg.getUTCMonth() + 1) + "-" + pad(anteayerArg.getUTCDate());
   const desdeUnix = Math.floor(Date.UTC(ayerArg.getUTCFullYear(), ayerArg.getUTCMonth(), ayerArg.getUTCDate(), 3, 0, 0) / 1000);
   const hastaUnix = desdeUnix + 86400 - 1;
   // Techo generoso para descartar lecturas de odómetro inconsistentes del
@@ -546,33 +571,40 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
     return 2 * R * Math.asin(Math.sqrt(a));
   }
 
-  function calcularAgregados(puntos) {
+  function calcularAgregados(puntos, puntosContexto) {
     const ordenados = puntos.filter((p) => p.timestamp !== null && p.timestamp !== undefined).sort((a, b) => a.timestamp - b.timestamp);
     if (ordenados.length === 0) {
       return { horas_uso: 0, hora_inicio_actividad: "", hora_fin_actividad: "", paradas_cantidad: 0, paradas_duracion_minutos: 0, velocidad_maxima: 0, minutos_exceso_velocidad: 0, puntos_recibidos: 0 };
     }
+    // Contexto del día anterior (ver el cron de las 4am para la explicación
+    // completa): se antepone solo para la detección de paradas, y
+    // cerrarCorridaSiAplica descarta las que terminan antes del primer
+    // punto de hoy (atribución: la parada completa va al día en que termina).
+    const contexto = (puntosContexto || []).filter((p) => p.timestamp !== null && p.timestamp !== undefined).sort((a, b) => a.timestamp - b.timestamp);
+    const conContexto = contexto.concat(ordenados);
     let paradasCantidad = 0;
     let paradasDuracionSeg = 0;
     function cerrarCorridaSiAplica(desde, hasta) {
-      const primero = ordenados[desde];
-      const ultimo = ordenados[hasta];
+      const primero = conContexto[desde];
+      const ultimo = conContexto[hasta];
+      if (ultimo.timestamp < ordenados[0].timestamp) return;
       const duracionSeg = ultimo.timestamp - primero.timestamp;
       if (duracionSeg >= UMBRAL_DURACION_PARADA_SEGUNDOS) { paradasCantidad++; paradasDuracionSeg += duracionSeg; }
     }
     let corridaInicio = null;
-    for (let i = 0; i < ordenados.length; i++) {
+    for (let i = 0; i < conContexto.length; i++) {
       if (corridaInicio !== null) {
-        const anterior = ordenados[i - 1];
-        const actual = ordenados[i];
+        const anterior = conContexto[i - 1];
+        const actual = conContexto[i];
         const gapSeg = actual.timestamp - anterior.timestamp;
         const gapMetros = distanciaMetros(anterior.lat, anterior.lng, actual.lat, actual.lng);
         if (gapSeg > MAX_GAP_SEGUNDOS || gapMetros > MAX_GAP_METROS) { cerrarCorridaSiAplica(corridaInicio, i - 1); corridaInicio = null; }
       }
-      const detenido = ordenados[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
+      const detenido = conContexto[i].velocidad <= UMBRAL_VELOCIDAD_DETENIDO;
       if (detenido && corridaInicio === null) corridaInicio = i;
       else if (!detenido && corridaInicio !== null) { cerrarCorridaSiAplica(corridaInicio, i - 1); corridaInicio = null; }
     }
-    if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, ordenados.length - 1);
+    if (corridaInicio !== null) cerrarCorridaSiAplica(corridaInicio, conContexto.length - 1);
 
     let segundosUso = 0;
     let horaInicioActividad = "";
@@ -608,7 +640,12 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
   }
 
   function guardarFilas(alias, proveedor, puntos, km) {
-    const agregados = calcularAgregados(puntos);
+    let puntosContexto = [];
+    try {
+      const filaAnterior = dao.findFirstRecordByFilter("flota_trazado_diario", "alias = {:a} && fecha = {:f}", { a: alias, f: fechaAnteayer });
+      if (filaAnterior) puntosContexto = JSON.parse(filaAnterior.getString("puntos") || "[]");
+    } catch (e) { puntosContexto = []; }
+    const agregados = calcularAgregados(puntos, puntosContexto);
     try {
       const colTrazado = dao.findCollectionByNameOrId("flota_trazado_diario");
       let filaTrazado = null;
