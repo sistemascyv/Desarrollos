@@ -14,6 +14,45 @@ export interface Chofer extends BaseRecord {
   expand?: { legajo?: FichadasLegajo };
 }
 
+export interface CelularEquipo extends BaseRecord {
+  codigo: string;
+  marca_modelo: string;
+  imei: string;
+  numero_serie?: string;
+  condicion: 'nuevo' | 'usado';
+  fecha_alta: string; // "YYYY-MM-DD"
+  estado: 'disponible' | 'entregado' | 'en_reparacion' | 'perdido_robado' | 'baja';
+}
+
+export interface CelularLinea extends BaseRecord {
+  numero: string;
+  sim?: string;
+  abono?: string;
+  estado: 'en_uso' | 'libre' | 'alarma' | 'suspendida' | 'baja';
+}
+
+export interface CelularMovimiento extends BaseRecord {
+  fecha: string; // "YYYY-MM-DD"
+  tipo: 'entrega' | 'devolucion' | 'reparacion' | 'vuelta_reparacion' | 'perdido_robado' | 'baja';
+  equipo: string;
+  persona?: string;
+  linea?: string;
+  equipo_anterior?: string;
+  costo?: number;
+  taller?: string;
+  accesorios?: string;
+  acta_firmada?: boolean;
+  observaciones?: string;
+  anulado?: boolean;
+  usuario?: string;
+  expand?: {
+    equipo?: CelularEquipo;
+    persona?: FichadasLegajo;
+    linea?: CelularLinea;
+    equipo_anterior?: CelularEquipo;
+  };
+}
+
 export interface ValeCaja extends BaseRecord {
   numero: number;
   fecha: string;
@@ -452,6 +491,7 @@ export const MODULES: ModuleDef[] = [
   { id: 'sueldos', label: 'Sueldos', group: 'RRHH', path: 'rrhh/sueldos' },
   { id: 'vacaciones', label: 'Vacaciones', group: 'RRHH', path: 'rrhh/vacaciones' },
   { id: 'reportes', label: 'Reportes', group: 'RRHH', path: 'rrhh/reportes' },
+  { id: 'celulares', label: 'Stock de Celulares', group: 'RRHH', path: 'rrhh/celulares' },
   { id: 'bot_tarifas', label: 'Actualizar Tarifas', group: 'COMERCIAL', path: 'comercial/bot-tarifas' },
   { id: 'cuadro_tarifario', label: 'Tarifas', group: 'COMERCIAL', path: 'comercial/tarifas' },
   { id: 'cotizador', label: 'Cotizador', group: 'COMERCIAL', path: 'comercial/cotizador' },
