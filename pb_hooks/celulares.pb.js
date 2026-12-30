@@ -299,6 +299,34 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
     return c.json(400, { message: `No se puede registrar "${tipo}" para un equipo en estado "${estadoActual}".` });
   }
 
+  // Invariante cronologico: el estado siempre se recalcula tomando el
+  // movimiento vigente mas reciente por fecha/created, asi que registrar
+  // uno con fecha anterior a un movimiento ya vigente del mismo equipo, de
+  // la misma linea o del equipo anterior queda directamente ignorado por
+  // ese recalculo y deja el estado inconsistente (ej.: una linea termina
+  // "en_uso" por dos equipos a la vez). Se valida contra los 3 por igual.
+  function fechaUltimoMovimiento(filtro, params) {
+    const movs = dao.findRecordsByFilter("celulares_movimientos", filtro, "-fecha,-created", 1, 0, params);
+    return movs.length ? movs[0].get("fecha") : "";
+  }
+  const fechaMinEquipo = fechaUltimoMovimiento("equipo = {:e} && anulado = false", { e: equipoId });
+  if (fechaMinEquipo && body.fecha < fechaMinEquipo) {
+    return c.json(400, { message: `La fecha no puede ser anterior al último movimiento de este equipo (${fechaMinEquipo}).` });
+  }
+  const lineaAValidar = body.linea || lineaActualDelEquipo(dao, equipoId);
+  if (lineaAValidar) {
+    const fechaMinLinea = fechaUltimoMovimiento("linea = {:l} && anulado = false && " + TIPOS_QUE_AFECTAN_LINEA, { l: lineaAValidar });
+    if (fechaMinLinea && body.fecha < fechaMinLinea) {
+      return c.json(400, { message: `La fecha no puede ser anterior al último movimiento de esa línea (${fechaMinLinea}).` });
+    }
+  }
+  if (body.equipo_anterior) {
+    const fechaMinAnterior = fechaUltimoMovimiento("equipo = {:e} && anulado = false", { e: body.equipo_anterior });
+    if (fechaMinAnterior && body.fecha < fechaMinAnterior) {
+      return c.json(400, { message: `La fecha no puede ser anterior al último movimiento del equipo anterior (${fechaMinAnterior}).` });
+    }
+  }
+
   if (body.linea) {
     let linea;
     try {
