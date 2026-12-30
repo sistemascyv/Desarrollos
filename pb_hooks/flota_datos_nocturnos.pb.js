@@ -13,7 +13,7 @@
 // de pressa.pb.js): nada de funciones compartidas arriba del archivo
 // entre los dos cronAdd de este archivo -- cada uno duplica lo que
 // necesita.
-cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
+cronAdd("flota_datos_nocturnos_4am", "38 12 * * *", () => {
   const dao = $app.dao();
   const ahoraUnix = Math.floor(Date.now() / 1000);
 
