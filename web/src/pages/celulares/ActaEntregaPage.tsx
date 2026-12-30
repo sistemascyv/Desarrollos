@@ -57,7 +57,7 @@ export function ActaEntregaPage() {
         <h2>Acta de entrega de celular</h2>
         <hr />
         <div>Fecha: {fechaSola(mov.fecha)}</div>
-        <div>Nombre: {persona?.nombre || '—'}</div>
+        <div>Nombre: {persona?.nombre || mov.responsable_externo || '—'}</div>
         <div>Legajo: {persona?.nro_legajo || '—'}</div>
         <div>DNI: {persona?.dni || '—'}</div>
         <div>Sucursal/Área: {empresa}</div>

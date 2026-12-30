@@ -186,8 +186,9 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
   if (!equipoId) {
     return c.json(400, { message: "Falta el equipo." });
   }
-  if (tipo === "entrega" && !body.persona) {
-    return c.json(400, { message: "Una entrega necesita una persona." });
+  const responsableExterno = (body.responsable_externo || "").trim();
+  if (tipo === "entrega" && !body.persona && !responsableExterno) {
+    return c.json(400, { message: "Una entrega necesita una persona o un responsable externo." });
   }
   if (body.equipo_anterior && tipo !== "entrega") {
     return c.json(400, { message: "Solo una entrega puede marcar un equipo anterior como devuelto." });
@@ -247,6 +248,7 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
       tipo: tipo,
       equipo: equipoId,
       persona: body.persona || "",
+      responsable_externo: responsableExterno,
       linea: body.linea || "",
       equipo_anterior: body.equipo_anterior || "",
       costo: tipo === "reparacion" ? (Number(body.costo) || 0) : null,

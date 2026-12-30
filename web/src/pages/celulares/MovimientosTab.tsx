@@ -48,6 +48,7 @@ export function MovimientosTab() {
   const [observaciones, setObservaciones] = useState('');
   const [filtroEquipo, setFiltroEquipo] = useState('');
   const [filtroPersona, setFiltroPersona] = useState('');
+  const [responsableExterno, setResponsableExterno] = useState('');
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => { cargar(); }, []);
@@ -101,12 +102,15 @@ export function MovimientosTab() {
   function limpiarFormulario() {
     setEquipoId(''); setPersonaId(''); setLineaId(''); setRetiraAnterior(false);
     setEquipoAnteriorId(''); setCosto(''); setTaller(''); setAccesorios(''); setObservaciones('');
-    setFiltroEquipo(''); setFiltroPersona('');
+    setFiltroEquipo(''); setFiltroPersona(''); setResponsableExterno('');
   }
 
   async function registrar() {
     if (!equipoId) { toast('Elegí un equipo.', 'err'); return; }
-    if (tipo === 'entrega' && !personaId) { toast('Elegí una persona.', 'err'); return; }
+    if (tipo === 'entrega' && !personaId && !responsableExterno.trim()) {
+      toast('Elegí una persona o escribí un responsable externo.', 'err');
+      return;
+    }
     setGuardando(true);
     try {
       await pb.send('/api/celulares/movimientos', {
@@ -116,6 +120,7 @@ export function MovimientosTab() {
           fecha,
           equipo: equipoId,
           persona: personaId || undefined,
+          responsable_externo: (!personaId && responsableExterno.trim()) ? responsableExterno.trim() : undefined,
           linea: lineaId || undefined,
           equipo_anterior: (tipo === 'entrega' && retiraAnterior) ? equipoAnteriorId : undefined,
           costo: tipo === 'reparacion' ? (Number(costo) || 0) : undefined,
@@ -189,6 +194,18 @@ export function MovimientosTab() {
 
           {tipo === 'entrega' && (
             <div className="field" style={{ minWidth: 220 }}>
+              <label>Responsable externo (si no es un empleado)</label>
+              <input
+                type="text"
+                placeholder="Oficina, departamento, familiar…"
+                value={responsableExterno}
+                onChange={(e) => setResponsableExterno(e.target.value)}
+              />
+            </div>
+          )}
+
+          {tipo === 'entrega' && (
+            <div className="field" style={{ minWidth: 220 }}>
               <label>Línea (opcional)</label>
               <select value={lineaId} onChange={(e) => setLineaId(e.target.value)}>
                 <option value="">— sin línea —</option>
@@ -240,7 +257,7 @@ export function MovimientosTab() {
                 <td>{fechaSola(m.fecha)}</td>
                 <td>{TIPOS.find((t) => t.id === m.tipo)?.label || m.tipo}</td>
                 <td>{m.expand?.equipo?.codigo || '—'}</td>
-                <td>{m.expand?.persona?.nombre || '—'}</td>
+                <td>{m.expand?.persona?.nombre || m.responsable_externo || '—'}</td>
                 <td>{m.expand?.linea?.numero || '—'}</td>
                 <td>{m.usuario || '—'}</td>
                 <td>{!m.anulado && <button className="small secondary" onClick={() => anular(m)}>Anular</button>}</td>

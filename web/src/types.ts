@@ -36,6 +36,7 @@ export interface CelularMovimiento extends BaseRecord {
   tipo: 'entrega' | 'devolucion' | 'reparacion' | 'vuelta_reparacion' | 'perdido_robado' | 'baja';
   equipo: string;
   persona?: string;
+  responsable_externo?: string;
   linea?: string;
   equipo_anterior?: string;
   costo?: number;

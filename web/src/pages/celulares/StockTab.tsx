@@ -43,7 +43,7 @@ export function StockTab() {
       setLineas(ln);
       const mapa: Record<string, string> = {};
       movs.forEach((m) => {
-        if (!mapa[m.equipo]) mapa[m.equipo] = m.expand?.persona?.nombre || '—';
+        if (!mapa[m.equipo]) mapa[m.equipo] = m.expand?.persona?.nombre || m.responsable_externo || '—';
       });
       setPersonaPorEquipo(mapa);
     } catch (e) {
