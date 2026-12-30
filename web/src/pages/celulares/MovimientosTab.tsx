@@ -3,7 +3,7 @@ import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { useConfirm } from '../../lib/ConfirmContext';
 import { isoDate, fechaSola } from '../../lib/format';
-import type { CelularEquipo, CelularLinea, CelularMovimiento, FichadasLegajo } from '../../types';
+import type { CelularEquipo, CelularLinea, CelularMovimiento, CelularPersona } from '../../types';
 
 const TIPOS = [
   { id: 'entrega', label: 'Entregar' },
@@ -31,7 +31,8 @@ export function MovimientosTab() {
 
   const [equipos, setEquipos] = useState<CelularEquipo[]>([]);
   const [lineas, setLineas] = useState<CelularLinea[]>([]);
-  const [personas, setPersonas] = useState<FichadasLegajo[]>([]);
+  const [personas, setPersonas] = useState<CelularPersona[]>([]);
+  const [personaPorId, setPersonaPorId] = useState<Record<string, CelularPersona>>({});
   const [movimientos, setMovimientos] = useState<CelularMovimiento[]>([]);
   const [personaIdPorEquipo, setPersonaIdPorEquipo] = useState<Record<string, string>>({});
 
@@ -58,20 +59,26 @@ export function MovimientosTab() {
       const [eq, ln, pe, movs] = await Promise.all([
         pb.collection('celulares_equipos').getFullList<CelularEquipo>({ sort: 'codigo' }),
         pb.collection('celulares_lineas').getFullList<CelularLinea>({ sort: 'numero' }),
-        pb.collection('fichadas_legajos').getFullList<FichadasLegajo>({ filter: 'estado = true', sort: 'nombre' }),
+        pb.send<CelularPersona[]>('/api/celulares/personas', { method: 'GET' }),
         pb.collection('celulares_movimientos').getFullList<CelularMovimiento>({
           sort: '-fecha,-created',
-          expand: 'equipo,persona,linea,equipo_anterior',
+          expand: 'equipo,linea,equipo_anterior',
         }),
       ]);
       setEquipos(eq);
       setLineas(ln);
-      setPersonas(pe);
+      const personasActivas = pe.filter((p) => p.estado).sort((a, b) => a.nombre.localeCompare(b.nombre));
+      setPersonas(personasActivas);
+      const personaIdMapa: Record<string, CelularPersona> = {};
+      pe.forEach((p) => { personaIdMapa[p.id] = p; });
+      setPersonaPorId(personaIdMapa);
       setMovimientos(movs);
       const mapa: Record<string, string> = {};
+      // movs ya viene ordenado por el servidor (-fecha,-created), no hace
+      // falta reordenar -- un sort propio solo por fecha pierde el
+      // desempate por created y puede invertir el orden entre empates.
       movs
         .filter((m) => m.tipo === 'entrega' && !m.anulado)
-        .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))
         .forEach((m) => { if (!mapa[m.equipo]) mapa[m.equipo] = m.persona || ''; });
       setPersonaIdPorEquipo(mapa);
     } catch (e) {
@@ -103,9 +110,9 @@ export function MovimientosTab() {
   // las libres.
   const lineaDelEquipoAnterior = useMemo(() => {
     if (!equipoAnteriorId) return null;
+    // movimientos ya viene ordenado -fecha,-created desde el servidor.
     const ultima = movimientos
-      .filter((m) => m.tipo === 'entrega' && !m.anulado && m.equipo === equipoAnteriorId)
-      .sort((a, b) => (a.fecha < b.fecha ? 1 : -1))[0];
+      .filter((m) => m.tipo === 'entrega' && !m.anulado && m.equipo === equipoAnteriorId)[0];
     if (!ultima || !ultima.linea) return null;
     return lineas.find((l) => l.id === ultima.linea) || null;
   }, [movimientos, lineas, equipoAnteriorId]);
@@ -245,11 +252,14 @@ export function MovimientosTab() {
         {tipo === 'entrega' && personaId && equiposAnterioresDeLaPersona.length > 0 && (
           <div className="hint" style={{ marginTop: 10 }}>
             <label>
-              <input type="checkbox" checked={retiraAnterior} onChange={(e) => setRetiraAnterior(e.target.checked)} />
+              <input type="checkbox" checked={retiraAnterior} onChange={(e) => {
+                setRetiraAnterior(e.target.checked);
+                if (!e.target.checked) { setEquipoAnteriorId(''); setLineaId(''); }
+              }} />
               {' '}Esta persona ya tiene un equipo entregado — marcar si lo devuelve ahora
             </label>
             {retiraAnterior && (
-              <select value={equipoAnteriorId} onChange={(e) => setEquipoAnteriorId(e.target.value)} style={{ marginLeft: 10 }}>
+              <select value={equipoAnteriorId} onChange={(e) => { setEquipoAnteriorId(e.target.value); setLineaId(''); }} style={{ marginLeft: 10 }}>
                 <option value="">— elegir cuál devuelve —</option>
                 {equiposAnterioresDeLaPersona.map((e) => <option key={e.id} value={e.id}>{e.codigo} — {e.marca_modelo}</option>)}
               </select>
@@ -284,7 +294,7 @@ export function MovimientosTab() {
                 <td>{fechaSola(m.fecha)}</td>
                 <td>{TIPOS.find((t) => t.id === m.tipo)?.label || m.tipo}</td>
                 <td>{m.expand?.equipo?.codigo || '—'}</td>
-                <td>{m.expand?.persona?.nombre || m.responsable_externo || '—'}</td>
+                <td>{(m.persona && personaPorId[m.persona]?.nombre) || m.responsable_externo || '—'}</td>
                 <td>{m.expand?.linea?.numero || '—'}</td>
                 <td>{m.usuario || '—'}</td>
                 <td>{!m.anulado && <button className="small secondary" onClick={() => anular(m)}>Anular</button>}</td>

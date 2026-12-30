@@ -3,17 +3,17 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { fechaSola } from '../../lib/format';
-import type { CelularMovimiento, FichadasEmpresa, FichadasLegajo } from '../../types';
+import type { CelularMovimiento, CelularPersona, FichadasEmpresa } from '../../types';
 
 const CONDICIONES_USO = 'El equipo entregado es propiedad de la empresa y debe usarse exclusivamente para fines laborales. Ante pérdida, robo o rotura por mal uso, el costo de reposición o reparación puede ser descontado de haberes, según corresponda. El equipo debe devolverse al momento de desvincularse de la empresa o al ser reemplazado por otro.';
-
-type PersonaConEmpresa = FichadasLegajo & { expand?: { empresa?: FichadasEmpresa } };
 
 export function ActaEntregaPage() {
   const { movimientoId } = useParams<{ movimientoId: string }>();
   const navigate = useNavigate();
   const toast = useToast();
   const [mov, setMov] = useState<CelularMovimiento | null>(null);
+  const [persona, setPersona] = useState<CelularPersona | null>(null);
+  const [empresa, setEmpresa] = useState('—');
   const yaImprimio = useRef(false);
 
   useEffect(() => { cargar(); }, [movimientoId]);
@@ -38,8 +38,22 @@ export function ActaEntregaPage() {
     if (!movimientoId) return;
     try {
       const m = await pb.collection('celulares_movimientos').getOne<CelularMovimiento>(movimientoId, {
-        expand: 'equipo,persona,persona.empresa,linea,equipo_anterior',
+        expand: 'equipo,linea,equipo_anterior',
       });
+      // Resolver persona/empresa ANTES de setMov: el efecto que dispara la
+      // impresión automática depende de "mov" -- si lo seteáramos antes,
+      // el acta podría imprimirse con el nombre todavía sin cargar.
+      if (m.persona) {
+        const personas = await pb.send<CelularPersona[]>('/api/celulares/personas', { method: 'GET' });
+        const p = personas.find((x) => x.id === m.persona) || null;
+        setPersona(p);
+        if (p?.empresa) {
+          try {
+            const emp = await pb.collection('fichadas_empresas').getOne<FichadasEmpresa>(p.empresa);
+            setEmpresa(emp.nombre);
+          } catch { /* sin permiso o no encontrada, queda "—" */ }
+        }
+      }
       setMov(m);
     } catch (e) {
       toast('No se pudo cargar el acta: ' + (e instanceof Error ? e.message : ''), 'err');
@@ -47,9 +61,6 @@ export function ActaEntregaPage() {
   }
 
   if (!mov) return <main><div className="card">Cargando…</div></main>;
-
-  const persona = mov.expand?.persona as PersonaConEmpresa | undefined;
-  const empresa = persona?.expand?.empresa?.nombre || '—';
 
   return (
     <main>

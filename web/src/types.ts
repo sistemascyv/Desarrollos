@@ -31,6 +31,18 @@ export interface CelularLinea extends BaseRecord {
   estado: 'en_uso' | 'libre' | 'alarma' | 'suspendida' | 'baja';
 }
 
+// Respuesta de GET /api/celulares/personas -- subconjunto de
+// fichadas_legajos sin sueldo/categoria/motivo_baja (el modulo
+// "celulares" no tiene acceso directo a esa coleccion).
+export interface CelularPersona {
+  id: string;
+  nombre: string;
+  dni?: string;
+  nro_legajo?: string;
+  empresa?: string;
+  estado: boolean;
+}
+
 export interface CelularMovimiento extends BaseRecord {
   fecha: string; // "YYYY-MM-DD"
   tipo: 'entrega' | 'devolucion' | 'reparacion' | 'vuelta_reparacion' | 'perdido_robado' | 'baja';
@@ -46,9 +58,11 @@ export interface CelularMovimiento extends BaseRecord {
   observaciones?: string;
   anulado?: boolean;
   usuario?: string;
+  // "persona" nunca se expande vía PocketBase: el módulo "celulares" no
+  // tiene acceso directo a fichadas_legajos, así que el nombre se resuelve
+  // en el frontend contra GET /api/celulares/personas.
   expand?: {
     equipo?: CelularEquipo;
-    persona?: FichadasLegajo;
     linea?: CelularLinea;
     equipo_anterior?: CelularEquipo;
   };

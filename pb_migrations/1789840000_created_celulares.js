@@ -91,22 +91,13 @@ migrate((db) => {
   });
   dao.saveCollection(movimientos);
 
-  // --- Sumar "celulares" a los modulos que pueden leer fichadas_legajos ---
-  const legajos = dao.findCollectionByNameOrId("fichadas_legajos");
-  const reglaLegajosConCelulares = '@request.auth.id != "" && (@request.auth.rol = "admin" || @request.auth.modulos ~ "fichadas" || @request.auth.modulos ~ "reportes" || @request.auth.modulos ~ "vacaciones" || @request.auth.modulos ~ "personal" || @request.auth.modulos ~ "sueldos" || @request.auth.modulos ~ "celulares")';
-  legajos.listRule = reglaLegajosConCelulares;
-  legajos.viewRule = reglaLegajosConCelulares;
-  dao.saveCollection(legajos);
-
+  // A diferencia de otros modulos, "celulares" NO suma acceso directo a
+  // fichadas_legajos (expondria sueldo basico/categoria/motivo_baja a
+  // cualquiera con este modulo) -- el frontend resuelve personas via
+  // GET /api/celulares/personas, que devuelve solo campos no sensibles.
   return null;
 }, (db) => {
   const dao = new Dao(db);
-
-  const legajos = dao.findCollectionByNameOrId("fichadas_legajos");
-  const reglaLegajosOriginal = '@request.auth.id != "" && (@request.auth.rol = "admin" || @request.auth.modulos ~ "fichadas" || @request.auth.modulos ~ "reportes" || @request.auth.modulos ~ "vacaciones" || @request.auth.modulos ~ "personal" || @request.auth.modulos ~ "sueldos")';
-  legajos.listRule = reglaLegajosOriginal;
-  legajos.viewRule = reglaLegajosOriginal;
-  dao.saveCollection(legajos);
 
   dao.deleteCollection(dao.findCollectionByNameOrId("celmovimien001"));
   dao.deleteCollection(dao.findCollectionByNameOrId("cellineas0001"));

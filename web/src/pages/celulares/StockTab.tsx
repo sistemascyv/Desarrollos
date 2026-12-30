@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { pb } from '../../lib/pb';
 import { useToast } from '../../lib/ToastContext';
 import { isoDate } from '../../lib/format';
-import type { CelularEquipo, CelularLinea, CelularMovimiento } from '../../types';
+import type { CelularEquipo, CelularLinea, CelularMovimiento, CelularPersona } from '../../types';
 
 const ESTADO_LABEL: Record<string, string> = {
   disponible: 'Disponible',
@@ -47,22 +47,31 @@ export function StockTab() {
 
   async function cargar() {
     try {
-      const [eq, ln, movs] = await Promise.all([
+      const [eq, ln, pe, movs] = await Promise.all([
         pb.collection('celulares_equipos').getFullList<CelularEquipo>({ sort: 'codigo' }),
         pb.collection('celulares_lineas').getFullList<CelularLinea>({ sort: 'numero' }),
+        pb.send<CelularPersona[]>('/api/celulares/personas', { method: 'GET' }),
         pb.collection('celulares_movimientos').getFullList<CelularMovimiento>({
           filter: "tipo = 'entrega' && anulado = false",
           sort: '-fecha,-created',
-          expand: 'persona',
         }),
       ]);
       setEquipos(eq);
       setLineas(ln);
+      const personaPorId: Record<string, CelularPersona> = {};
+      pe.forEach((p) => { personaPorId[p.id] = p; });
       const personaMapa: Record<string, string> = {};
       const lineaMapa: Record<string, string> = {};
+      const vistos = new Set<string>();
       movs.forEach((m) => {
-        if (!personaMapa[m.equipo]) personaMapa[m.equipo] = m.expand?.persona?.nombre || m.responsable_externo || '—';
-        if (!lineaMapa[m.equipo] && m.linea) lineaMapa[m.equipo] = m.linea;
+        if (!personaMapa[m.equipo]) personaMapa[m.equipo] = (m.persona && personaPorId[m.persona]?.nombre) || m.responsable_externo || '—';
+        // Solo la entrega MÁS RECIENTE de cada equipo cuenta para su línea
+        // actual -- si esa entrega no tenía línea, no hay que caer en una
+        // entrega anterior (vieja) que sí tenía.
+        if (!vistos.has(m.equipo)) {
+          vistos.add(m.equipo);
+          if (m.linea) lineaMapa[m.equipo] = m.linea;
+        }
       });
       setPersonaPorEquipo(personaMapa);
       setLineaPorEquipo(lineaMapa);
@@ -156,7 +165,7 @@ export function StockTab() {
                 <td>{e.condicion}</td>
                 <td>{ESTADO_LABEL[e.estado] || e.estado}</td>
                 <td>{e.estado === 'entregado' ? (personaPorEquipo[e.id] || '—') : '—'}</td>
-                <td>{lineas.find((l) => l.id === lineaPorEquipo[e.id])?.numero || '—'}</td>
+                <td>{e.estado === 'entregado' ? (lineas.find((l) => l.id === lineaPorEquipo[e.id])?.numero || '—') : '—'}</td>
               </tr>
             ))}
           </tbody>

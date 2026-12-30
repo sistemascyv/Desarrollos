@@ -103,6 +103,31 @@ routerAdd("POST", "/api/celulares/lineas", (c) => {
   return c.json(200, { id: registro.id, numero: numero });
 });
 
+// Personas elegibles para una entrega, con campos restringidos: el módulo
+// "celulares" NO tiene acceso directo a fichadas_legajos (expondría
+// sueldo básico, categoría y motivo de baja a cualquiera con este
+// módulo) -- esta ruta es la única forma en que el frontend ve personas,
+// y solo devuelve lo necesario para elegir/mostrar a alguien.
+routerAdd("GET", "/api/celulares/personas", (c) => {
+  const info = $apis.requestInfo(c);
+  const auth = info.authRecord;
+  const tieneAcceso = require(`${__hooks}/_lib_modulos.js`).tieneModulo(auth, ["celulares"]);
+  if (!tieneAcceso) {
+    throw new ForbiddenError("No tenés permiso para esto.");
+  }
+
+  const dao = $app.dao();
+  const personas = dao.findRecordsByFilter("fichadas_legajos", "", "nombre", 2000, 0);
+  return c.json(200, personas.map((p) => ({
+    id: p.id,
+    nombre: p.get("nombre"),
+    dni: p.get("dni"),
+    nro_legajo: p.get("nro_legajo"),
+    empresa: p.get("empresa"),
+    estado: p.get("estado"),
+  })));
+});
+
 routerAdd("POST", "/api/celulares/lineas/:id/estado", (c) => {
   const info = $apis.requestInfo(c);
   const auth = info.authRecord;
@@ -163,6 +188,16 @@ routerAdd("POST", "/api/celulares/lineas/:id/estado", (c) => {
 //   línea vieja del equipo anterior debe quedar "libre".
 // - Anular una entrega con equipo_anterior debe anular también la
 //   devolución automática del equipo viejo y devolverle su línea si tenía.
+// - Traspaso de chip y baja del equipo viejo: entregar E1 con L1, entregar
+//   E2 con equipo_anterior=E1 reutilizando L1 (el chip pasa), después dar
+//   de baja E1. L1 debe seguir "en_uso" (la tiene E2), NO volver a "libre".
+// - Reparación y vuelta: entregar con línea, mandar a reparar, volver de
+//   reparación -- la línea debe quedar "libre" al volver (el equipo queda
+//   "disponible", ya no está con nadie).
+// - Anular una línea manual: si una línea quedó "alarma"/"suspendida"/
+//   "baja" a mano después de su última devolución, anular un movimiento
+//   viejo de esa línea no debe tocarle el estado (solo se auto-libera si
+//   hoy está "en_uso").
 
 routerAdd("POST", "/api/celulares/movimientos", (c) => {
   function recalcularEstadoEquipo(dao, equipoId) {
@@ -172,24 +207,37 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
     equipo.set("estado", movs.length ? (ESTADO_POR_TIPO[movs[0].get("tipo")] || "disponible") : "disponible");
     dao.saveRecord(equipo);
   }
-  // Una linea queda libre no solo con una devolucion: perdido_robado y baja
-  // tambien terminan su uso. Si no queda ningun movimiento relevante (p.ej.
-  // se anulo la unica entrega), tambien debe quedar libre -- antes se
-  // dejaba el estado viejo sin tocar.
+  const TIPOS_QUE_AFECTAN_LINEA = "(tipo = 'entrega' || tipo = 'devolucion' || tipo = 'perdido_robado' || tipo = 'baja' || tipo = 'vuelta_reparacion')";
+  // Una linea queda libre no solo con una devolucion: perdido_robado, baja
+  // y vuelta_reparacion tambien terminan su uso (el equipo vuelve a estar
+  // disponible, ya no esta con nadie). Si no queda ningun movimiento
+  // relevante (p.ej. se anulo la unica entrega), tambien debe quedar
+  // libre. Excepcion: si alguien ya puso la linea a mano en alarma/
+  // suspendida/baja despues de la ultima devolucion, no la pisamos de
+  // vuelta a "libre" solo por recalcular (una entrega real SI gana
+  // siempre, porque significa que alguien la esta usando de verdad).
   function recalcularEstadoLinea(dao, lineaId) {
     if (!lineaId) return;
-    const movs = dao.findRecordsByFilter("celulares_movimientos", "linea = {:l} && anulado = false && (tipo = 'entrega' || tipo = 'devolucion' || tipo = 'perdido_robado' || tipo = 'baja')", "-fecha,-created", 1, 0, { l: lineaId });
+    const movs = dao.findRecordsByFilter("celulares_movimientos", "linea = {:l} && anulado = false && " + TIPOS_QUE_AFECTAN_LINEA, "-fecha,-created", 1, 0, { l: lineaId });
     const linea = dao.findRecordById("celulares_lineas", lineaId);
-    linea.set("estado", (movs.length && movs[0].get("tipo") === "entrega") ? "en_uso" : "libre");
+    const nuevoEstado = (movs.length && movs[0].get("tipo") === "entrega") ? "en_uso" : "libre";
+    if (nuevoEstado === "libre" && linea.get("estado") !== "en_uso") return;
+    linea.set("estado", nuevoEstado);
     dao.saveRecord(linea);
   }
   // Linea actualmente asociada a un equipo (segun su ultima entrega
   // vigente) -- se usa para liberar la linea en devolucion/perdido_robado/
-  // baja, que no la piden en el body porque el frontend solo la pide en
-  // "entrega".
+  // baja/vuelta_reparacion, que no la piden en el body porque el
+  // frontend solo la pide en "entrega". Verifica que esa linea no haya
+  // pasado a otro equipo despues (traspaso de chip): si el movimiento mas
+  // reciente de la propia linea no es esa misma entrega, ya no es suya.
   function lineaActualDelEquipo(dao, equipoId) {
     const ultimaEntrega = dao.findRecordsByFilter("celulares_movimientos", "equipo = {:e} && anulado = false && tipo = 'entrega'", "-fecha,-created", 1, 0, { e: equipoId });
-    return ultimaEntrega.length ? (ultimaEntrega[0].get("linea") || "") : "";
+    if (!ultimaEntrega.length) return "";
+    const lineaId = ultimaEntrega[0].get("linea");
+    if (!lineaId) return "";
+    const ultimoMovDeLaLinea = dao.findRecordsByFilter("celulares_movimientos", "linea = {:l} && anulado = false && " + TIPOS_QUE_AFECTAN_LINEA, "-fecha,-created", 1, 0, { l: lineaId });
+    return (ultimoMovDeLaLinea.length && ultimoMovDeLaLinea[0].id === ultimaEntrega[0].id) ? lineaId : "";
   }
 
   const info = $apis.requestInfo(c);
@@ -211,6 +259,9 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(body.fecha || "")) {
     return c.json(400, { message: "Falta la fecha o no tiene el formato correcto (AAAA-MM-DD)." });
+  }
+  if (new Date(body.fecha + "T00:00:00Z").toISOString().slice(0, 10) !== body.fecha) {
+    return c.json(400, { message: "La fecha no es válida." });
   }
   const hoy = new Date().toISOString().slice(0, 10);
   if (body.fecha > hoy) {
@@ -283,11 +334,13 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
     const coleccion = txDao.findCollectionByNameOrId("celulares_movimientos");
     const nombreUsuario = auth.get("nombre") || auth.get("username") || auth.id;
 
-    // devolucion/perdido_robado/baja no piden la linea en el body (el
-    // formulario solo la pide en "entrega"), pero igual hay que liberar la
-    // que el equipo tenia asociada por su ultima entrega vigente.
+    // devolucion/perdido_robado/baja/vuelta_reparacion no piden la linea
+    // en el body (el formulario solo la pide en "entrega"), pero igual hay
+    // que liberar la que el equipo tenia asociada por su ultima entrega
+    // vigente -- vuelta_reparacion tambien libera porque el equipo queda
+    // "disponible" (ya no esta con nadie).
     let lineaAfectada = body.linea || "";
-    if (!lineaAfectada && (tipo === "devolucion" || tipo === "perdido_robado" || tipo === "baja")) {
+    if (!lineaAfectada && (tipo === "devolucion" || tipo === "perdido_robado" || tipo === "baja" || tipo === "vuelta_reparacion")) {
       lineaAfectada = lineaActualDelEquipo(txDao, equipoId);
     }
 
@@ -358,15 +411,19 @@ routerAdd("POST", "/api/celulares/movimientos/:id/anular", (c) => {
     equipo.set("estado", movs.length ? (ESTADO_POR_TIPO[movs[0].get("tipo")] || "disponible") : "disponible");
     dao.saveRecord(equipo);
   }
-  // Una linea queda libre no solo con una devolucion: perdido_robado y baja
-  // tambien terminan su uso. Si no queda ningun movimiento relevante (p.ej.
-  // se anulo la unica entrega), tambien debe quedar libre -- antes se
-  // dejaba el estado viejo sin tocar.
+  // Una linea queda libre no solo con una devolucion: perdido_robado, baja
+  // y vuelta_reparacion tambien terminan su uso. Si no queda ningun
+  // movimiento relevante (p.ej. se anulo la unica entrega), tambien debe
+  // quedar libre. No pisamos un estado manual (alarma/suspendida/baja)
+  // puesto a mano despues de la ultima devolucion -- solo bajamos a
+  // "libre" si hoy esta "en_uso" (la transicion real que corresponde).
   function recalcularEstadoLinea(dao, lineaId) {
     if (!lineaId) return;
-    const movs = dao.findRecordsByFilter("celulares_movimientos", "linea = {:l} && anulado = false && (tipo = 'entrega' || tipo = 'devolucion' || tipo = 'perdido_robado' || tipo = 'baja')", "-fecha,-created", 1, 0, { l: lineaId });
+    const movs = dao.findRecordsByFilter("celulares_movimientos", "linea = {:l} && anulado = false && (tipo = 'entrega' || tipo = 'devolucion' || tipo = 'perdido_robado' || tipo = 'baja' || tipo = 'vuelta_reparacion')", "-fecha,-created", 1, 0, { l: lineaId });
     const linea = dao.findRecordById("celulares_lineas", lineaId);
-    linea.set("estado", (movs.length && movs[0].get("tipo") === "entrega") ? "en_uso" : "libre");
+    const nuevoEstado = (movs.length && movs[0].get("tipo") === "entrega") ? "en_uso" : "libre";
+    if (nuevoEstado === "libre" && linea.get("estado") !== "en_uso") return;
+    linea.set("estado", nuevoEstado);
     dao.saveRecord(linea);
   }
 
@@ -393,17 +450,21 @@ routerAdd("POST", "/api/celulares/movimientos/:id/anular", (c) => {
   // anular la devolución automática que se generó para ese equipo viejo
   // (si no, queda "disponible" para siempre aunque la persona lo siga
   // teniendo). Se identifica por la observación que generó esa misma
-  // ruta al crearla -- no hay otro vínculo entre ambos movimientos.
+  // ruta al crearla más la misma fecha -- no hay un vínculo real entre
+  // ambos movimientos. Si hay más de una candidata (el mismo par de
+  // equipos se intercambió el mismo día más de una vez), se toma la que
+  // se creó en el mismo momento que esta entrega o después.
   let devolucionAnteriorVinculada = null;
   if (movimiento.get("tipo") === "entrega" && movimiento.get("equipo_anterior")) {
-    let equipoActual;
     try {
-      equipoActual = dao.findRecordById("celulares_equipos", movimiento.get("equipo"));
-      devolucionAnteriorVinculada = dao.findFirstRecordByFilter(
+      const equipoActual = dao.findRecordById("celulares_equipos", movimiento.get("equipo"));
+      const candidatas = dao.findRecordsByFilter(
         "celulares_movimientos",
-        "equipo = {:ea} && tipo = 'devolucion' && anulado = false && observaciones = {:obs}",
-        { ea: movimiento.get("equipo_anterior"), obs: `Devuelto al recibir ${equipoActual.get("codigo")}.` }
+        "equipo = {:ea} && tipo = 'devolucion' && anulado = false && observaciones = {:obs} && fecha = {:f}",
+        "+created", 50, 0,
+        { ea: movimiento.get("equipo_anterior"), obs: `Devuelto al recibir ${equipoActual.get("codigo")}.`, f: movimiento.get("fecha") }
       );
+      devolucionAnteriorVinculada = candidatas.find((r) => r.get("created") >= movimiento.get("created")) || null;
     } catch (e) { devolucionAnteriorVinculada = null; }
   }
 
