@@ -416,7 +416,17 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
     };
     const { fecha: fechaDesde, hora: horaDesde } = fechaHoraArgentina(desdeUnix);
     const { fecha: fechaHasta, hora: horaHasta } = fechaHoraArgentina(hastaUnix);
-    const odometroInicio = resueltos.length > 0 ? pedirOdometros(fechaDesde, horaDesde) : new Map();
+    // getOdometer de Megatrans parece devolver un único valor por FECHA (la
+    // "hora" no cambia el resultado): pedirlo con fecha=ayer para el inicio
+    // Y fecha=ayer para el fin (aunque con horas distintas) da el mismo
+    // valor para los dos y la resta siempre da 0 -- confirmado en test
+    // (2026-12-29): las 38 unidades Megatrans dieron km=0 con este rango de
+    // un solo día, pero "Km real" con un rango que cruza dos fechas
+    // distintas sí trae valores reales. Para medir lo recorrido EN el día
+    // de ayer hay que comparar el cierre del día anterior a ayer contra el
+    // cierre de ayer (dos fechas distintas), no el inicio y el fin de ayer.
+    const fechaCierreAnteayer = fechaHoraArgentina(desdeUnix - 86400).fecha;
+    const odometroInicio = resueltos.length > 0 ? pedirOdometros(fechaCierreAnteayer, horaHasta) : new Map();
     const odometroFin = resueltos.length > 0 ? pedirOdometros(fechaHasta, horaHasta) : new Map();
     const kmPorIdgps = new Map();
     resueltos.forEach((r) => {
@@ -729,7 +739,13 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
             return null;
           } catch (e) { return null; }
         };
-        const odoInicio = pedirOdometro(fechaDesde, horaDesde);
+        // Mismo ajuste que en el cron de las 4am: getOdometer de Megatrans
+        // devuelve un único valor por FECHA (la "hora" no cambia nada), así
+        // que pedir inicio y fin con fecha=ayer para los dos da el mismo
+        // valor y la resta siempre da 0 -- comparar el cierre del día
+        // anterior a ayer contra el cierre de ayer en cambio.
+        const fechaCierreAnteayer = fechaHoraArgentina(desdeUnix - 86400).fecha;
+        const odoInicio = pedirOdometro(fechaCierreAnteayer, horaHasta);
         const odoFin = pedirOdometro(fechaHasta, horaHasta);
         const kmCalculado = (odoInicio !== null && odoFin !== null && odoFin >= odoInicio) ? (odoFin - odoInicio) : 0;
         const km = kmCalculado <= MAX_KM_RAZONABLE ? kmCalculado : 0;
