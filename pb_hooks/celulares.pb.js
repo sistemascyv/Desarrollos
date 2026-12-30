@@ -117,7 +117,9 @@ routerAdd("GET", "/api/celulares/personas", (c) => {
   }
 
   const dao = $app.dao();
-  const personas = dao.findRecordsByFilter("fichadas_legajos", "", "nombre", 2000, 0);
+  // Filtro vacio ("") hace que PocketBase 0.22.55 devuelva 400 "invalid or
+  // empty filter expression" -- hay que pasar algo siempre-verdadero.
+  const personas = dao.findRecordsByFilter("fichadas_legajos", "id != ''", "nombre", 2000, 0);
   return c.json(200, personas.map((p) => ({
     id: p.id,
     nombre: p.get("nombre"),
@@ -260,7 +262,8 @@ routerAdd("POST", "/api/celulares/movimientos", (c) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(body.fecha || "")) {
     return c.json(400, { message: "Falta la fecha o no tiene el formato correcto (AAAA-MM-DD)." });
   }
-  if (new Date(body.fecha + "T00:00:00Z").toISOString().slice(0, 10) !== body.fecha) {
+  const fechaComoDate = new Date(body.fecha + "T00:00:00Z");
+  if (isNaN(fechaComoDate.getTime()) || fechaComoDate.toISOString().slice(0, 10) !== body.fecha) {
     return c.json(400, { message: "La fecha no es válida." });
   }
   const hoy = new Date().toISOString().slice(0, 10);
