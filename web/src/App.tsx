@@ -69,6 +69,9 @@ const CotizacionImprimirPage = lazy(() =>
 const ClientesPage = lazy(() =>
   import('./pages/tarifas/ClientesPage').then((m) => ({ default: m.ClientesPage }))
 );
+const CelularesPage = lazy(() =>
+  import('./pages/celulares/CelularesPage').then((m) => ({ default: m.CelularesPage }))
+);
 const AdminPage = lazy(() => import('./pages/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 
 function LoginOrRedirect() {
@@ -217,6 +220,15 @@ function App() {
           element={
             <RequireModule moduleId="reportes">
               <ReportesPage />
+            </RequireModule>
+          }
+        />
+        <Route path="/rrhh/celulares" element={<Navigate to="/rrhh/celulares/stock" replace />} />
+        <Route
+          path="/rrhh/celulares/:tab"
+          element={
+            <RequireModule moduleId="celulares">
+              <CelularesPage />
             </RequireModule>
           }
         />
