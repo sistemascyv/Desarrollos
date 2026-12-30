@@ -72,6 +72,9 @@ const ClientesPage = lazy(() =>
 const CelularesPage = lazy(() =>
   import('./pages/celulares/CelularesPage').then((m) => ({ default: m.CelularesPage }))
 );
+const ActaEntregaPage = lazy(() =>
+  import('./pages/celulares/ActaEntregaPage').then((m) => ({ default: m.ActaEntregaPage }))
+);
 const AdminPage = lazy(() => import('./pages/admin/AdminPage').then((m) => ({ default: m.AdminPage })));
 
 function LoginOrRedirect() {
@@ -229,6 +232,14 @@ function App() {
           element={
             <RequireModule moduleId="celulares">
               <CelularesPage />
+            </RequireModule>
+          }
+        />
+        <Route
+          path="/rrhh/celulares/acta/:movimientoId"
+          element={
+            <RequireModule moduleId="celulares">
+              <ActaEntregaPage />
             </RequireModule>
           }
         />

@@ -1,4 +1,61 @@
-// web/src/pages/celulares/ActasTab.tsx (stub -- Task 6 lo reemplaza entero)
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { pb } from '../../lib/pb';
+import { useToast } from '../../lib/ToastContext';
+import { fechaSola } from '../../lib/format';
+import type { CelularMovimiento } from '../../types';
+
 export function ActasTab() {
-  return <div className="card">Actas por firmar (en construcción).</div>;
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [pendientes, setPendientes] = useState<CelularMovimiento[]>([]);
+
+  useEffect(() => { cargar(); }, []);
+
+  async function cargar() {
+    try {
+      const movs = await pb.collection('celulares_movimientos').getFullList<CelularMovimiento>({
+        filter: "tipo = 'entrega' && acta_firmada = false && anulado = false",
+        sort: '-fecha',
+        expand: 'equipo,persona',
+      });
+      setPendientes(movs);
+    } catch (e) {
+      toast('No se pudieron cargar las actas pendientes: ' + (e instanceof Error ? e.message : ''), 'err');
+    }
+  }
+
+  async function marcarFirmada(id: string) {
+    try {
+      await pb.send(`/api/celulares/movimientos/${id}/firmar`, { method: 'POST' });
+      toast('Acta marcada como firmada.', 'ok');
+      cargar();
+    } catch (e) {
+      toast('No se pudo marcar como firmada: ' + (e instanceof Error ? e.message : ''), 'err');
+    }
+  }
+
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Actas por firmar</h3>
+      {pendientes.length === 0 && <div className="hint">No hay actas pendientes.</div>}
+      <table>
+        <thead><tr><th>Fecha</th><th>Equipo</th><th>Persona</th><th></th></tr></thead>
+        <tbody>
+          {pendientes.map((m) => (
+            <tr key={m.id}>
+              <td>{fechaSola(m.fecha)}</td>
+              <td>{m.expand?.equipo?.codigo}</td>
+              <td>{m.expand?.persona?.nombre || '—'}</td>
+              <td>
+                <button className="small secondary" onClick={() => navigate(`/rrhh/celulares/acta/${m.id}`)}>Ver/Imprimir</button>
+                {' '}
+                <button className="small secondary" onClick={() => marcarFirmada(m.id)}>Ya firmó</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
