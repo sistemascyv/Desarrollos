@@ -15,7 +15,7 @@ interface UnidadReportes {
   proveedor: 'pressa' | 'megatrans';
 }
 
-const UMBRAL_EXCESO_KMH = 100;
+const UMBRAL_EXCESO_KMH = 90;
 
 export function ReportesTab() {
   const toast = useToast();

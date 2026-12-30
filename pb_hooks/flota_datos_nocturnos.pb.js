@@ -30,7 +30,7 @@ cronAdd("flota_datos_nocturnos_4am", "0 7 * * *", () => {
   const UMBRAL_DURACION_PARADA_SEGUNDOS = 15 * 60;
   const MAX_GAP_SEGUNDOS = 2 * 3600;
   const MAX_GAP_METROS = 500;
-  const UMBRAL_EXCESO_KMH = 100;
+  const UMBRAL_EXCESO_KMH = 90;
 
   function distanciaMetros(lat1, lng1, lat2, lng2) {
     const R = 6371000;
@@ -535,7 +535,7 @@ cronAdd("flota_datos_nocturnos_6am", "0 9 * * *", () => {
   const UMBRAL_DURACION_PARADA_SEGUNDOS = 15 * 60;
   const MAX_GAP_SEGUNDOS = 2 * 3600;
   const MAX_GAP_METROS = 500;
-  const UMBRAL_EXCESO_KMH = 100;
+  const UMBRAL_EXCESO_KMH = 90;
 
   function distanciaMetros(lat1, lng1, lat2, lng2) {
     const R = 6371000;
